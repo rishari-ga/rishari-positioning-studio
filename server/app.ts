@@ -278,6 +278,14 @@ export function createApp() {
     res.json({ ...inv, link: `${config.appUrl}/invite/${inv.token}` });
   }));
   ap.get('/answers', h(async (req, res) => { res.json(await intake.getDiscoveryState(req.params.pid, null)); }));
+  // Rishari can correct any answer. Same checks as the client's save, recorded as an admin edit.
+  ap.put('/answers/:questionKey', h(async (req, res) => {
+    const offerId = typeof req.query.offerId === 'string' && req.query.offerId ? req.query.offerId : null;
+    const personaId = typeof req.query.personaId === 'string' && req.query.personaId ? req.query.personaId : null;
+    if (offerId) assertUuid(offerId);
+    if (personaId) assertUuid(personaId);
+    res.json(await intake.saveAnswer(req.user!, req.params.pid, req.params.questionKey, offerId, intake.saveAnswerInput.parse(req.body), personaId, { asAdmin: true }));
+  }));
   ap.get('/answers/:qid/history', h(async (req, res) => {
     assertUuid(req.params.qid);
     res.json(await admin.answerHistory(req.user!, req.params.pid, req.params.qid));

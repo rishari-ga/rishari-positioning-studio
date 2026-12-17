@@ -106,3 +106,26 @@ describe('project deletion', () => {
 });
 
 afterAll(async () => { await pool.end(); });
+
+describe('admin answer edits', () => {
+  it('lets Rishari correct any answer, records it, and keeps clients off the admin route', async () => {
+    const admin = await as(ADMIN);
+    const { pid, c } = await projectWithClient(admin, 'Edit Fictional Co', 'ops-edit@fictional.test');
+    await c.put(`/api/projects/${pid}/answers/cc_goal`).send({ value: 'Grow.', status: 'answered' }).expect(200);
+    // Admin edits without ever accepting the client welcome, on top of the client's revision.
+    const r = (await admin.put(`/api/admin/projects/${pid}/answers/cc_goal`).send({ value: 'Grow without hiring.', status: 'answered', baseRevision: 1 }).expect(200)).body;
+    expect(r.revision).toBe(2);
+    // An admin can also fill an answer the client never gave.
+    await admin.put(`/api/admin/projects/${pid}/answers/cc_problem`).send({ value: 'Year-end pileup.', status: 'answered' }).expect(200);
+    const d = (await admin.get(`/api/admin/projects/${pid}/answers`).expect(200)).body;
+    const qid = d.modules.flatMap((m: { questions: { id: string; key: string }[] }) => m.questions).find((q: { key: string }) => q.key === 'cc_goal').id;
+    expect(d.answers.find((a: { question_id: string }) => a.question_id === qid).value).toBe('Grow without hiring.');
+    const audit = await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE project_id=$1 AND action='answer.admin_edited'", [pid]);
+    expect(audit.rows[0].n).toBe(2);
+    // Same validation as clients, and a stale edit is refused instead of overwriting newer work.
+    await admin.put(`/api/admin/projects/${pid}/answers/cc_goal`).send({ value: 'Old.', status: 'answered', baseRevision: 1 }).expect(409);
+    // Clients can't use the admin route, and admins still can't use the client route.
+    await c.put(`/api/admin/projects/${pid}/answers/cc_goal`).send({ value: 'x', status: 'answered' }).expect(403);
+    await admin.put(`/api/projects/${pid}/answers/cc_goal`).send({ value: 'x', status: 'answered' }).expect(403);
+  });
+});

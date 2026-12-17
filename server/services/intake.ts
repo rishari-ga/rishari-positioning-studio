@@ -159,9 +159,11 @@ export const saveAnswerInput = z.object({
 });
 
 // Saves the client's own words exactly as written. Every save is kept as a revision.
-export async function saveAnswer(user: CurrentUser, projectId: string, questionKey: string, offerId: string | null, input: z.infer<typeof saveAnswerInput>, personaId: string | null = null) {
+// Clients save through the client route. Rishari admins can correct any project's answers through the admin
+// route (asAdmin): no welcome acknowledgment needed, and every edit is kept in the answer history and audit log.
+export async function saveAnswer(user: CurrentUser, projectId: string, questionKey: string, offerId: string | null, input: z.infer<typeof saveAnswerInput>, personaId: string | null = null, opts: { asAdmin?: boolean } = {}) {
   return tx(async (c) => {
-    await requireAcknowledged(user.id, projectId, c);
+    if (!opts.asAdmin) await requireAcknowledged(user.id, projectId, c);
     const q = (await c.query(
       `SELECT q.id, q.current_version, qv.kind, qv.input_type, qv.options, qv.allow_not_sure, qv.per_offer, qv.per_persona, qv.allow_not_applicable, qv.asks_evidence, qv.reuse_from
        FROM questions q JOIN question_versions qv ON qv.question_id=q.id AND qv.version=q.current_version
@@ -212,6 +214,9 @@ export async function saveAnswer(user: CurrentUser, projectId: string, questionK
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [saved.id, projectId, offerId, personaId, saved.revision, ...params, user.id],
     );
+    if (opts.asAdmin) {
+      await audit({ projectId, actorId: user.id, action: 'answer.admin_edited', targetType: 'answer', targetId: saved.id, detail: { questionKey, offerId, personaId, revision: saved.revision, status: input.status } }, c);
+    }
     if (input.status !== 'empty') {
       await c.query(
         `UPDATE clarification_requests SET status='answered', answered_at=now()

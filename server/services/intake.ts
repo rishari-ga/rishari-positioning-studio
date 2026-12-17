@@ -121,6 +121,11 @@ async function requireAcknowledged(userId: string, projectId: string, db: Db = p
   if (!r.rows[0]) throw new HttpError(409, 'ack_required', 'Please review and accept the welcome information first.');
 }
 
+// Admins edit lists through admin routes and never accept the client welcome, so only clients need it.
+async function requireAckUnlessAdmin(user: CurrentUser, projectId: string) {
+  if (!user.isAdmin) await requireAcknowledged(user.id, projectId);
+}
+
 const textValue = z.string().max(MAX_TEXT);
 const exampleValue = z.array(z.object({ text: z.string().max(MAX_TEXT), label: z.enum(EVIDENCE_LABELS) })).max(20);
 
@@ -239,7 +244,7 @@ export const offerInput = z.object({
 }).strict();
 
 export async function upsertOffer(user: CurrentUser, projectId: string, offerId: string | null, input: z.infer<typeof offerInput>) {
-  await requireAcknowledged(user.id, projectId);
+  await requireAckUnlessAdmin(user, projectId);
   const vals = [input.name, input.description ?? null, input.intendedCustomer ?? null, input.availability ?? null, input.pricingApproach ?? null, input.deliveryModel ?? null, input.priority ?? null];
   if (offerId) {
     const r = await pool.query(
@@ -257,7 +262,7 @@ export async function upsertOffer(user: CurrentUser, projectId: string, offerId:
 }
 
 export async function deleteOffer(user: CurrentUser, projectId: string, offerId: string) {
-  await requireAcknowledged(user.id, projectId);
+  await requireAckUnlessAdmin(user, projectId);
   // Soft delete: answers given for this offer are kept, never silently removed.
   const r = await pool.query('UPDATE offers SET deleted_at=now() WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING id', [offerId, projectId]);
   if (!r.rows[0]) throw notFound();
@@ -308,7 +313,7 @@ export const groupInput = z.object({
   name: z.string().trim().min(1).max(300), description: z.string().max(2000).nullable().optional(), isPriority: z.boolean().optional(),
 }).strict();
 export async function upsertGroup(user: CurrentUser, projectId: string, id: string | null, input: z.infer<typeof groupInput>) {
-  await requireAcknowledged(user.id, projectId);
+  await requireAckUnlessAdmin(user, projectId);
   return tx(async (c) => {
     const n = (await c.query('SELECT count(*)::int AS n FROM customer_groups WHERE project_id=$1 AND deleted_at IS NULL', [projectId])).rows[0].n;
     const makePriority = input.isPriority === true || (!id && n === 0);
@@ -325,7 +330,7 @@ export async function upsertGroup(user: CurrentUser, projectId: string, id: stri
   });
 }
 export async function deleteGroup(user: CurrentUser, projectId: string, id: string) {
-  await requireAcknowledged(user.id, projectId);
+  await requireAckUnlessAdmin(user, projectId);
   const r = await pool.query('UPDATE customer_groups SET deleted_at=now(), is_priority=false WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING id', [id, projectId]);
   if (!r.rows[0]) throw notFound();
 }
@@ -342,7 +347,7 @@ export const personaInput = z.object({
 }).strict();
 // Saving a persona the client was asked to confirm counts as confirming it.
 export async function upsertPersona(user: CurrentUser, projectId: string, id: string | null, input: z.infer<typeof personaInput>) {
-  await requireAcknowledged(user.id, projectId);
+  await requireAckUnlessAdmin(user, projectId);
   const group = (await pool.query('SELECT id FROM customer_groups WHERE project_id=$1 AND is_priority AND deleted_at IS NULL', [projectId])).rows[0]?.id ?? null;
   const vals = [input.roleTitle, input.responsibility ?? null, [...new Set(input.purchaseRoles)], input.goal ?? null, input.problem ?? null, input.isPriority ?? true, input.evidenceStatus ?? null];
   if (id) {
@@ -360,7 +365,7 @@ export async function upsertPersona(user: CurrentUser, projectId: string, id: st
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, [projectId, ...vals, group, n, user.id])).rows[0];
 }
 export async function deletePersona(user: CurrentUser, projectId: string, id: string) {
-  await requireAcknowledged(user.id, projectId);
+  await requireAckUnlessAdmin(user, projectId);
   // Soft delete: their answers and links stay in the database for the record.
   const r = await pool.query('UPDATE personas SET deleted_at=now() WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING id', [id, projectId]);
   if (!r.rows[0]) throw notFound();
@@ -377,7 +382,7 @@ export const linkInput = z.object({
   evidenceStatus: z.enum(EVIDENCE_STATUSES).nullable().optional(),
 }).strict();
 export async function upsertLink(user: CurrentUser, projectId: string, id: string | null, input: z.infer<typeof linkInput>) {
-  await requireAcknowledged(user.id, projectId);
+  await requireAckUnlessAdmin(user, projectId);
   if (!['none', 'unknown'].includes(input.fit) && !input.offerId) throw new HttpError(400, 'offer_required', 'Choose the product or service, or say that nothing fits yet.');
   const offerId = input.fit === 'none' ? null : input.offerId ?? null;
   if (offerId) {
@@ -403,7 +408,7 @@ export async function upsertLink(user: CurrentUser, projectId: string, id: strin
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, [projectId, ...vals, n, user.id])).rows[0];
 }
 export async function deleteLink(user: CurrentUser, projectId: string, id: string) {
-  await requireAcknowledged(user.id, projectId);
+  await requireAckUnlessAdmin(user, projectId);
   const r = await pool.query('UPDATE solution_links SET deleted_at=now() WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING id', [id, projectId]);
   if (!r.rows[0]) throw notFound();
 }

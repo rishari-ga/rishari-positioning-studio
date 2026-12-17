@@ -254,7 +254,7 @@ function AnswersTab() {
           <section key={m.id} className="card">
             <h2>{m.title} {prog?.marked_for_discussion && <span className="tag warn">Marked for discussion</span>}</h2>
             {editing === m.id
-              ? <EditAnswers d={d} m={m} pid={pid!} onDone={() => { setEditing(null); void load(); }} />
+              ? <EditAnswers d={d} m={m} pid={pid!} reload={async () => { await load(); }} onDone={() => { setEditing(null); void load(); }} />
               : <>
                   <p><button type="button" className="secondary" onClick={() => setEditing(m.id)} disabled={editing !== null}>Edit answers</button></p>
                   <ModuleAnswers d={d} m={m} />

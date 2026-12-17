@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { api, findAnswer, priorityPersonas } from '../api';
 import type { Answer, Discovery, Module, Question, FocusOffer, Persona } from '../api';
 import { renderPrompt } from '@shared/narrative';
-import { moduleSteps } from '../client/ModulePage';
+import { moduleSteps, OffersEditor, GroupsEditor, PersonasEditor, LinksEditor } from '../client/ModulePage';
+import { DiscoveryCtx } from '../client/ProjectRoutes';
 
 // Rishari's editor for one chapter's answers. Each answer saves on its own, with the same checks as the
 // client's save, and is recorded in the answer history and audit log as an admin edit.
@@ -11,9 +12,10 @@ import { moduleSteps } from '../client/ModulePage';
 type Item = { q: Question; offer: FocusOffer | null; persona: Persona | null };
 type Status = Answer['status'];
 
-// Products and services, customer company types, personas, and connections have their own forms on the
-// client side and aren't plain answers, so this editor leaves them out.
 const EDITABLE = new Set(['short_text', 'long_text', 'url', 'single_select', 'multi_select', 'labeled_examples']);
+// Products and services, customer company types, personas, and connections are lists with their own forms.
+// The admin editor reuses the client's forms, pointed at the admin routes.
+const LISTS = new Set(['offer_list', 'customer_groups', 'personas', 'solution_links']);
 
 function itemsFor(d: Discovery, m: Module): Item[] {
   const personas = priorityPersonas(d);
@@ -27,18 +29,34 @@ function itemsFor(d: Discovery, m: Module): Item[] {
     out.push({ q: s.question, offer: s.offer, persona: s.persona });
     s.probes.forEach((pq) => out.push({ q: pq, offer: s.offer, persona: s.persona }));
   }
-  return out.filter((i) => EDITABLE.has(i.q.input_type));
+  return out.filter((i) => LISTS.has(i.q.kind) || EDITABLE.has(i.q.input_type));
 }
 
-export function EditAnswers({ d, m, pid, onDone }: { d: Discovery; m: Module; pid: string; onDone: () => void }) {
+export function EditAnswers({ d, m, pid, onDone, reload }: { d: Discovery; m: Module; pid: string; onDone: () => void; reload: () => Promise<void> }) {
   const items = itemsFor(d, m);
+  const ctx = { d, reload, patchAnswer: () => undefined, listBase: `/api/admin/projects/${pid}` };
   return (
-    <div className="admin-edit">
-      <p className="small muted">Changes save one answer at a time and show up for the client the next time they load the page. Each edit is kept in the answer history as made by Rishari.</p>
-      {items.length === 0 && <p className="muted">This chapter only has lists (products, personas, or connections), which the client edits on their side.</p>}
-      {items.map((i) => <EditField key={`${i.q.id}-${i.offer?.id ?? ''}-${i.persona?.id ?? ''}`} d={d} pid={pid} item={i} />)}
-      <p><button type="button" className="secondary" onClick={onDone}>Done editing</button></p>
-    </div>
+    <DiscoveryCtx.Provider value={ctx}>
+      <div className="admin-edit">
+        <p className="small muted">Answers save one at a time, and list items save with their own Save button. Changes show up for the client the next time they load the page, and each one is recorded as made by Rishari.</p>
+        {items.length === 0 && <p className="muted">Nothing to edit in this chapter yet.</p>}
+        {items.map((i) => {
+          const key = `${i.q.id}-${i.offer?.id ?? ''}-${i.persona?.id ?? ''}`;
+          if (!LISTS.has(i.q.kind)) return <EditField key={key} d={d} pid={pid} item={i} />;
+          const scope = i.persona?.role_title;
+          return (
+            <div className="answer-block" key={key}>
+              {scope && <p className="small"><span className="tag">{scope}</span></p>}
+              {i.q.kind === 'offer_list' ? <OffersEditor q={i.q} />
+                : i.q.kind === 'customer_groups' ? <GroupsEditor q={i.q} />
+                : i.q.kind === 'personas' ? <PersonasEditor q={i.q} />
+                : <LinksEditor q={i.q} persona={i.persona} />}
+            </div>
+          );
+        })}
+        <p><button type="button" className="secondary" onClick={onDone}>Done editing</button></p>
+      </div>
+    </DiscoveryCtx.Provider>
   );
 }
 

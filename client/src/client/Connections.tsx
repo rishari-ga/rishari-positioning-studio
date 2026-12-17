@@ -17,10 +17,10 @@ export function ConnectionsPage() {
   useEffect(() => { load(); document.getElementById('hero-h')?.focus(); }, [d.project.id]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-    <Hero eyebrow="Check the connection" line1="Every answer connects." line2="Check the chain.">
+    <Hero eyebrow="Check how it connects" line1="Every answer connects." line2="Check the chain.">
       <p>Each summary links a goal and a problem to what you offer and the result you expect. Dashed boxes are gaps. Fill them in, leave them open, or mark them to talk through with Rishari.</p>
     </Hero>
-    <div className="mobile-strip"><ProgressStrip current="connections" title="Check the connection" /></div>
+    <div className="mobile-strip"><ProgressStrip current="connections" title="Check how it connects" /></div>
     <div className="layout has-strip">
       <aside><ChapterMap current="connections" /></aside>
       <main id="main">

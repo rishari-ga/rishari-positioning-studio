@@ -101,7 +101,7 @@ export function ChapterMap({ current }: { current?: string }) {
         ))}
         <li>
           <Link to={`/p/${d.project.id}/connections`} aria-current={current === 'connections' ? 'page' : undefined}>
-            <span className="dot" aria-hidden="true" /><span>Check the connection</span>
+            <span className="dot" aria-hidden="true" /><span>Check how it connects</span>
           </Link>
         </li>
         <li>
@@ -205,9 +205,9 @@ export function ModulePage() {
   const m = d.modules[mi];
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [leaving, setLeaving] = useState(false);
-  const [blocked, setBlocked] = useState(false);
+  const [blocked, setBlocked] = useState<string | null>(null);
   const fromReview = returnToReview.active(d.project.id);
-  useEffect(() => { headingRef.current?.focus(); setBlocked(false); }, [moduleKey, step]);
+  useEffect(() => { headingRef.current?.focus(); setBlocked(null); }, [moduleKey, step]);
   if (!m) return <Navigate to={`/p/${d.project.id}`} replace />;
   const steps = stepsFor(d, m);
   if (!steps.length) return <Navigate to={`/p/${d.project.id}/m/${d.modules[Math.min(mi + 1, d.modules.length - 1)].key}/0`} replace />;
@@ -218,11 +218,21 @@ export function ModulePage() {
 
   // Never leave a screen with an unsaved answer: save everything first, and stay put if a save fails.
   const go = async (to: string) => {
+    const form = saveTracker.dirtyForm();
+    if (form) {
+      setBlocked(`You have ${form} that isn't saved yet. Press Save, or Cancel to discard it, then continue.`);
+      document.querySelector('form.card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     setLeaving(true);
     const ok = await saveTracker.settle();
     setLeaving(false);
-    if (!ok) { setBlocked(true); return; }
-    setBlocked(false);
+    if (!ok) {
+      const invalid = saveTracker.invalidMessage();
+      setBlocked(invalid ? `One answer needs a fix before you continue. ${invalid}` : "Your last answer didn't save, so we kept you on this screen. Check your internet, then press Continue again.");
+      return;
+    }
+    setBlocked(null);
     nav(to);
   };
   const next = () => {
@@ -273,13 +283,13 @@ export function ModulePage() {
 
         {isLast && <ModuleAttachments moduleKey={m.key} />}
 
-        {blocked && <p className="notice" role="alert">Your last answer didn't save, so we kept you on this screen. Check your connection, then press Continue again.</p>}
+        {blocked && <p className="notice" role="alert">{blocked}</p>}
         <div className="nav-row sticky">
           <button className="secondary" onClick={back} disabled={(mi === 0 && si === 0) || leaving}>Back</button>
           {fromReview
             ? <button className="secondary return-review" disabled={leaving} onClick={() => void go(`/p/${d.project.id}/review`)}>Back to check and submit</button>
             : <span className="small muted nav-hint">{leaving ? 'Saving...' : 'Your answers save as you type.'}</span>}
-          <button onClick={next} disabled={leaving}>{isLast && mi === d.modules.length - 1 ? 'Check the connection' : 'Continue'}</button>
+          <button onClick={next} disabled={leaving}>{isLast && mi === d.modules.length - 1 ? 'Check how it connects' : 'Continue'}</button>
         </div>
       </main>
     </div>
@@ -499,6 +509,14 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
 }
 
 // One textarea per priority persona: "What does each relevant persona need to do?"
+// Registers an add/edit form so Continue and Back stop instead of throwing away typing that hasn't been saved.
+function useUnsavedForm(label: string, current: unknown, initial: unknown) {
+  const latest = useRef({ current, initial });
+  latest.current = { current, initial };
+  const id = useRef(Math.random().toString(36).slice(2));
+  useEffect(() => saveTracker.registerForm(id.current, label, () => JSON.stringify(latest.current.current) !== JSON.stringify(latest.current.initial)), [label]);
+}
+
 function PersonaFields({ q }: { q: Question }) {
   const { d } = useDiscovery();
   const ps = priorityPersonas(d);
@@ -517,6 +535,7 @@ function GroupsEditor({ q }: { q: Question }) {
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   const found = useReuse(q);
+  useUnsavedForm('a customer company type', name.trim(), '');
   const groups = d.customerGroups;
   return (
     <div className="field">
@@ -583,8 +602,10 @@ function PersonasEditor({ q }: { q: Question }) {
 
 function PersonaForm({ persona, onDone }: { persona: Partial<Persona>; onDone: () => void }) {
   const { d } = useDiscovery();
-  const [f, setF] = useState({ role_title: persona.role_title ?? '', responsibility: persona.responsibility ?? '', purchase_roles: persona.purchase_roles ?? [], goal: persona.goal ?? '', problem: persona.problem ?? '', is_priority: persona.is_priority ?? true, evidence_status: persona.evidence_status ?? '' });
+  const [start] = useState(() => ({ role_title: persona.role_title ?? '', responsibility: persona.responsibility ?? '', purchase_roles: persona.purchase_roles ?? [], goal: persona.goal ?? '', problem: persona.problem ?? '', is_priority: persona.is_priority ?? true, evidence_status: persona.evidence_status ?? '' }));
+  const [f, setF] = useState(start);
   const [status, setStatus] = useState<SaveStatus>('idle');
+  useUnsavedForm('a persona', status === 'saved' ? start : f, start);
   const [err, setErr] = useState('');
   const field = (k: 'role_title' | 'responsibility' | 'goal' | 'problem', label: string, long = true) => (
     <div className="field">
@@ -663,8 +684,10 @@ function LinksEditor({ q, persona }: { q: Question; persona: Persona | null }) {
 function LinkForm({ link, persona, onDone }: { link: Partial<SolutionLink>; persona: Persona | null; onDone: () => void }) {
   const { d } = useDiscovery();
   const company = !persona;
-  const [f, setF] = useState({ offer_id: link.offer_id ?? '', fit: link.fit ?? 'direct', capability: link.capability ?? '', how_it_helps: link.how_it_helps ?? '', benefit: link.benefit ?? '', out_of_scope: link.out_of_scope ?? '', evidence_status: link.evidence_status ?? '' });
+  const [start] = useState(() => ({ offer_id: link.offer_id ?? '', fit: link.fit ?? 'direct', capability: link.capability ?? '', how_it_helps: link.how_it_helps ?? '', benefit: link.benefit ?? '', out_of_scope: link.out_of_scope ?? '', evidence_status: link.evidence_status ?? '' }));
+  const [f, setF] = useState(start);
   const [status, setStatus] = useState<SaveStatus>('idle');
+  useUnsavedForm('a connection', status === 'saved' ? start : f, start);
   const [err, setErr] = useState('');
   const noOffer = f.fit === 'none';
   const chosen = d.offers.find((o) => o.id === f.offer_id);
@@ -773,8 +796,10 @@ function OffersEditor({ q }: { q: Question }) {
 
 function OfferForm({ offer, onDone }: { offer: Offer; onDone: () => void }) {
   const { d } = useDiscovery();
-  const [f, setF] = useState({ ...offer });
+  const [start] = useState(() => ({ ...offer }));
+  const [f, setF] = useState(start);
   const [status, setStatus] = useState<SaveStatus>('idle');
+  useUnsavedForm('a product or service', status === 'saved' ? start : f, start);
   const [err, setErr] = useState('');
   const set = (k: keyof Offer, v: unknown) => setF({ ...f, [k]: v });
   const txt = (k: keyof Offer, label: string, long = false, help?: string) => (

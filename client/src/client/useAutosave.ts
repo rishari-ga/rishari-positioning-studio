@@ -46,7 +46,7 @@ export function useAutosave(projectId: string, questionKey: string, offerId: str
         try { return await flush(attempt + 1); } finally { done(); }
       }
       setStatus('failed'); setError(err.message);
-      saveTracker.fail(key, err.message, () => flush());
+      saveTracker.fail(key, err.message, () => flush(), err instanceof ApiError && err.status === 400);
     } finally {
       inFlight.current = false;
       done();

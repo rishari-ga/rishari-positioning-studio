@@ -76,7 +76,9 @@ function SaveBanner() {
   const n = st.failed.length;
   return (
     <div className="save-banner" role="alert">
-      <span><strong>{n === 1 ? "One answer didn't save." : `${n} answers didn't save.`}</strong> Keep this tab open. We'll keep your typing here until it saves.</span>
+      {st.failed.every((f) => f.invalid)
+        ? <span><strong>{n === 1 ? 'One answer needs a fix.' : `${n} answers need a fix.`}</strong> {st.failed[0].message}</span>
+        : <span><strong>{n === 1 ? "One answer didn't save." : `${n} answers didn't save.`}</strong> Keep this tab open. We'll keep your typing here until it saves.</span>}
       <button type="button" disabled={busy} onClick={async () => { setBusy(true); await saveTracker.retryAll(); setBusy(false); }}>{busy ? 'Trying...' : 'Try again'}</button>
     </div>
   );

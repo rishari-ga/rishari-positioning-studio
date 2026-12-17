@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { config } from './config.js';
 import { h, errorHandler, HttpError } from './http.js';
 import { authMiddleware, requireUser } from './auth/identity.js';
+import { audit } from './services/audit.js';
 import { requireAdmin, requireProjectAccess, requireClientMember, assertUuid } from './services/permissions.js';
 import * as projects from './services/projects.js';
 import * as ai from './services/ai.js';
@@ -278,6 +279,40 @@ export function createApp() {
     res.json({ ...inv, link: `${config.appUrl}/invite/${inv.token}` });
   }));
   ap.get('/answers', h(async (req, res) => { res.json(await intake.getDiscoveryState(req.params.pid, null)); }));
+  // Rishari can correct any answer. Same checks as the client's save, recorded as an admin edit.
+  ap.put('/answers/:questionKey', h(async (req, res) => {
+    const offerId = typeof req.query.offerId === 'string' && req.query.offerId ? req.query.offerId : null;
+    const personaId = typeof req.query.personaId === 'string' && req.query.personaId ? req.query.personaId : null;
+    if (offerId) assertUuid(offerId);
+    if (personaId) assertUuid(personaId);
+    res.json(await intake.saveAnswer(req.user!, req.params.pid, req.params.questionKey, offerId, intake.saveAnswerInput.parse(req.body), personaId, { asAdmin: true }));
+  }));
+  // Rishari can also add, change, and remove the client's lists. Same checks as the client side, plus an audit entry.
+  const adminList = (path: string, kind: string, upsert: (u: never, pid: string, id: string | null, body: never) => Promise<unknown>, del: (u: never, pid: string, id: string) => Promise<void>, schema: { parse: (x: unknown) => unknown }) => {
+    const log = (pid: string, actorId: string, action: string, id: string | null) =>
+      audit({ projectId: pid, actorId, action: `${kind}.admin_${action}`, targetType: kind, targetId: id ?? undefined });
+    ap.post(`/${path}`, h(async (req, res) => {
+      const out = await upsert(req.user! as never, req.params.pid, null, schema.parse(req.body) as never);
+      await log(req.params.pid, req.user!.id, 'added', (out as { id?: string })?.id ?? null);
+      res.json(out);
+    }));
+    ap.put(`/${path}/:id`, h(async (req, res) => {
+      assertUuid(req.params.id);
+      const out = await upsert(req.user! as never, req.params.pid, req.params.id, schema.parse(req.body) as never);
+      await log(req.params.pid, req.user!.id, 'edited', req.params.id);
+      res.json(out);
+    }));
+    ap.delete(`/${path}/:id`, h(async (req, res) => {
+      assertUuid(req.params.id);
+      await del(req.user! as never, req.params.pid, req.params.id);
+      await log(req.params.pid, req.user!.id, 'removed', req.params.id);
+      res.json({ ok: true });
+    }));
+  };
+  adminList('offers', 'offer', intake.upsertOffer as never, intake.deleteOffer as never, intake.offerInput);
+  adminList('customer-groups', 'customer_group', intake.upsertGroup as never, intake.deleteGroup as never, intake.groupInput);
+  adminList('personas', 'persona', intake.upsertPersona as never, intake.deletePersona as never, intake.personaInput);
+  adminList('links', 'link', intake.upsertLink as never, intake.deleteLink as never, intake.linkInput);
   ap.get('/answers/:qid/history', h(async (req, res) => {
     assertUuid(req.params.qid);
     res.json(await admin.answerHistory(req.user!, req.params.pid, req.params.qid));

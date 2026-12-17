@@ -6,6 +6,7 @@ import { ModuleAnswers } from '../client/ReviewPage';
 import { NarrativeTab, FlagsTab, SourceApprovalTab, GuidanceEditor, ConnectionsTab } from './Narrative';
 import { BriefingTab, StrategyTab, AiUsage } from './Strategy';
 import { AdminShell } from './Shell';
+import { EditAnswers } from './EditAnswers';
 
 export function AdminRoutes() {
   return (
@@ -239,18 +240,25 @@ function DeleteProject({ o }: { o: Overview }) {
 function AnswersTab() {
   const { pid } = useParams();
   const [d, setD] = useState<Discovery | null>(null);
-  useEffect(() => { api<Discovery>(`/api/admin/projects/${pid}/answers`).then(setD); }, [pid]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const load = useCallback(() => api<Discovery>(`/api/admin/projects/${pid}/answers`).then(setD), [pid]);
+  useEffect(() => { void load(); }, [load]);
   if (!d) return <p className="muted">Loading...</p>;
   return (
     <>
-      <p className="muted small">Live answers in the client's own words. Submitted versions are frozen separately.</p>
+      <p className="muted small">Live answers in the client's own words. Submitted versions are frozen separately. Use "Edit answers" on any chapter to correct or fill in answers; edits are recorded as made by Rishari.</p>
       {d.modules.map((m) => {
         const prog = d.progress.find((p) => p.module_id === m.id);
         const files = d.attachments.filter((a) => a.module_id === m.id);
         return (
           <section key={m.id} className="card">
             <h2>{m.title} {prog?.marked_for_discussion && <span className="tag warn">Marked for discussion</span>}</h2>
-            <ModuleAnswers d={d} m={m} />
+            {editing === m.id
+              ? <EditAnswers d={d} m={m} pid={pid!} reload={async () => { await load(); }} onDone={() => { setEditing(null); void load(); }} />
+              : <>
+                  <p><button type="button" className="secondary" onClick={() => setEditing(m.id)} disabled={editing !== null}>Edit answers</button></p>
+                  <ModuleAnswers d={d} m={m} />
+                </>}
             {prog?.client_correction && <p><strong>Client correction:</strong> {prog.client_correction}</p>}
             {files.length > 0 && <p className="small">Attachments: {files.map((f) => <AttachmentLink key={f.id} pid={pid!} id={f.id} name={f.original_name} />)}</p>}
             <NoteForm topicType="module" topicId={m.id} />

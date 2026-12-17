@@ -106,3 +106,53 @@ describe('project deletion', () => {
 });
 
 afterAll(async () => { await pool.end(); });
+
+describe('admin answer edits', () => {
+  it('lets Rishari correct any answer, records it, and keeps clients off the admin route', async () => {
+    const admin = await as(ADMIN);
+    const { pid, c } = await projectWithClient(admin, 'Edit Fictional Co', 'ops-edit@fictional.test');
+    await c.put(`/api/projects/${pid}/answers/cc_goal`).send({ value: 'Grow.', status: 'answered' }).expect(200);
+    // Admin edits without ever accepting the client welcome, on top of the client's revision.
+    const r = (await admin.put(`/api/admin/projects/${pid}/answers/cc_goal`).send({ value: 'Grow without hiring.', status: 'answered', baseRevision: 1 }).expect(200)).body;
+    expect(r.revision).toBe(2);
+    // An admin can also fill an answer the client never gave.
+    await admin.put(`/api/admin/projects/${pid}/answers/cc_problem`).send({ value: 'Year-end pileup.', status: 'answered' }).expect(200);
+    const d = (await admin.get(`/api/admin/projects/${pid}/answers`).expect(200)).body;
+    const qid = d.modules.flatMap((m: { questions: { id: string; key: string }[] }) => m.questions).find((q: { key: string }) => q.key === 'cc_goal').id;
+    expect(d.answers.find((a: { question_id: string }) => a.question_id === qid).value).toBe('Grow without hiring.');
+    const audit = await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE project_id=$1 AND action='answer.admin_edited'", [pid]);
+    expect(audit.rows[0].n).toBe(2);
+    // Same validation as clients, and a stale edit is refused instead of overwriting newer work.
+    await admin.put(`/api/admin/projects/${pid}/answers/cc_goal`).send({ value: 'Old.', status: 'answered', baseRevision: 1 }).expect(409);
+    // Clients can't use the admin route, and admins still can't use the client route.
+    await c.put(`/api/admin/projects/${pid}/answers/cc_goal`).send({ value: 'x', status: 'answered' }).expect(403);
+    await admin.put(`/api/projects/${pid}/answers/cc_goal`).send({ value: 'x', status: 'answered' }).expect(403);
+  });
+});
+
+describe('admin list edits', () => {
+  it('lets Rishari add, change, and remove products, customer types, personas, and connections', async () => {
+    const admin = await as(ADMIN);
+    const { pid, c } = await projectWithClient(admin, 'Lists Fictional Co', 'ops-lists@fictional.test');
+    const base = `/api/admin/projects/${pid}`;
+    const offer = (await admin.post(`${base}/offers`).send({ name: 'Records Audit (fictional)', availability: 'available' }).expect(200)).body;
+    await admin.put(`${base}/offers/${offer.id}`).send({ name: 'Records Review (fictional)', availability: 'pilot' }).expect(200);
+    const group = (await admin.post(`${base}/customer-groups`).send({ name: 'Small accounting firms' }).expect(200)).body;
+    const persona = (await admin.post(`${base}/personas`).send({ roleTitle: 'Operations manager', purchaseRoles: ['uses'], isPriority: true }).expect(200)).body;
+    await admin.put(`${base}/personas/${persona.id}`).send({ roleTitle: 'Office manager', purchaseRoles: ['uses', 'recommends'], isPriority: true }).expect(200);
+    const link = (await admin.post(`${base}/links`).send({ personaId: persona.id, offerId: offer.id, fit: 'direct', capability: 'Checklist' }).expect(200)).body;
+    // The client sees Rishari's changes.
+    const d = (await c.get(`/api/projects/${pid}/discovery`).expect(200)).body;
+    expect(d.offers.map((o: { name: string }) => o.name)).toContain('Records Review (fictional)');
+    expect(d.personas.map((p: { role_title: string }) => p.role_title)).toContain('Office manager');
+    expect(d.customerGroups.length).toBe(1);
+    expect(d.links.length).toBe(1);
+    await admin.delete(`${base}/links/${link.id}`).expect(200);
+    await admin.delete(`${base}/customer-groups/${group.id}`).expect(200);
+    const n = (await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE project_id=$1 AND action LIKE '%.admin_%'", [pid])).rows[0].n;
+    expect(n).toBe(8);
+    // Same checks as the client side, and clients can't use these routes.
+    await admin.post(`${base}/links`).send({ personaId: persona.id, fit: 'direct' }).expect(400);
+    await c.post(`${base}/offers`).send({ name: 'Nope' }).expect(403);
+  });
+});

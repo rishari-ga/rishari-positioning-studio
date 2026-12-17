@@ -10,8 +10,10 @@ import { ReviewPage, DonePage } from './ReviewPage';
 import { ConnectionsPage } from './Connections';
 
 type Patch = { questionId: string; offerId: string | null; personaId: string | null; revision: number; value: unknown; status: string; contextNote: string | null; evidenceStatus: string | null; reusedFromKey: string | null };
-type Ctx = { d: Discovery; reload: () => Promise<void>; patchAnswer: (p: Patch) => void };
-const DiscoveryCtx = createContext<Ctx | null>(null);
+// listBase: where list editors (products, personas, customer types, connections) save. Clients use the
+// project route; the admin answers editor points it at the admin route.
+type Ctx = { d: Discovery; reload: () => Promise<void>; patchAnswer: (p: Patch) => void; listBase?: string };
+export const DiscoveryCtx = createContext<Ctx | null>(null);
 export const useDiscovery = () => {
   const c = useContext(DiscoveryCtx);
   if (!c) throw new Error('DiscoveryCtx missing');

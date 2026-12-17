@@ -1,11 +1,11 @@
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, authHeader, hasContent, findAnswer, priorityPersonas } from '../api';
 import type { Discovery, Module, Question, Offer, FocusOffer, Persona, CustomerGroup, SolutionLink } from '../api';
 import { EVIDENCE_LABELS } from '@shared/content';
 import { renderPrompt, fill, EVIDENCE_OPTIONS, PURCHASE_ROLES, FIT_OPTIONS, TERMS } from '@shared/narrative';
-import { useDiscovery } from './ProjectRoutes';
+import { useDiscovery, DiscoveryCtx } from './ProjectRoutes';
 import { useAutosave } from './useAutosave';
 import type { Draft, SaveStatus } from './useAutosave';
 import { FollowupBox } from './Followups';
@@ -509,6 +509,9 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
 }
 
 // One textarea per priority persona: "What does each relevant persona need to do?"
+// Base URL for the list editors: the client's project route, or the admin route when Rishari is editing.
+function useListBase(): string { const c = useContext(DiscoveryCtx); return c?.listBase ?? `/api/projects/${c?.d.project.id}`; }
+
 // Registers an add/edit form so Continue and Back stop instead of throwing away typing that hasn't been saved.
 function useUnsavedForm(label: string, current: unknown, initial: unknown) {
   const latest = useRef({ current, initial });
@@ -530,7 +533,8 @@ function PersonaFields({ q }: { q: Question }) {
   );
 }
 
-function GroupsEditor({ q }: { q: Question }) {
+export function GroupsEditor({ q }: { q: Question }) {
+  const base = useListBase();
   const { d, reload } = useDiscovery();
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
@@ -549,10 +553,10 @@ function GroupsEditor({ q }: { q: Question }) {
             {groups.map((g: CustomerGroup) => (
               <div key={g.id} style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                 <label className="choice" style={{ flex: 1 }}>
-                  <input type="radio" name="priority-group" checked={g.is_priority} onChange={async () => { await api(`/api/projects/${d.project.id}/customer-groups/${g.id}`, { method: 'PUT', json: { name: g.name, isPriority: true } }); await reload(); }} />
+                  <input type="radio" name="priority-group" checked={g.is_priority} onChange={async () => { await api(`${base}/customer-groups/${g.id}`, { method: 'PUT', json: { name: g.name, isPriority: true } }); await reload(); }} />
                   <span>{g.name}{g.is_priority && <span className="tag">Focus first</span>}</span>
                 </label>
-                <button type="button" className="link small" onClick={async () => { await api(`/api/projects/${d.project.id}/customer-groups/${g.id}`, { method: 'DELETE' }); await reload(); }}>Remove</button>
+                <button type="button" className="link small" onClick={async () => { await api(`${base}/customer-groups/${g.id}`, { method: 'DELETE' }); await reload(); }}>Remove</button>
               </div>
             ))}
           </div>
@@ -560,7 +564,7 @@ function GroupsEditor({ q }: { q: Question }) {
       )}
       <form onSubmit={async (e) => {
         e.preventDefault(); setErr('');
-        try { await api(`/api/projects/${d.project.id}/customer-groups`, { method: 'POST', json: { name: name.trim() } }); setName(''); await reload(); }
+        try { await api(`${base}/customer-groups`, { method: 'POST', json: { name: name.trim() } }); setName(''); await reload(); }
         catch (x) { setErr((x as Error).message); }
       }}>
         <label htmlFor="cg-name" className="sr-only">Type of customer company</label>
@@ -574,7 +578,8 @@ function GroupsEditor({ q }: { q: Question }) {
 
 const roleLabel = (r: string) => PURCHASE_ROLES.find((o) => o.value === r)?.label ?? r;
 
-function PersonasEditor({ q }: { q: Question }) {
+export function PersonasEditor({ q }: { q: Question }) {
+  const base = useListBase();
   const { d, reload } = useDiscovery();
   const [editing, setEditing] = useState<Partial<Persona> | null>(d.personas.length ? null : { role_title: '', purchase_roles: [] });
   return (
@@ -590,7 +595,7 @@ function PersonasEditor({ q }: { q: Question }) {
           {p.goal && <p className="small"><strong>Trying to achieve:</strong> {p.goal}</p>}
           {p.problem && <p className="small"><strong>Problem:</strong> {p.problem}</p>}
           <button className="quiet" onClick={() => setEditing(p)}>{p.needs_confirmation ? 'Check and confirm' : 'Edit'}</button>{' '}
-          <button className="quiet" onClick={async () => { await api(`/api/projects/${d.project.id}/personas/${p.id}`, { method: 'DELETE' }); await reload(); }}>Remove</button>
+          <button className="quiet" onClick={async () => { await api(`${base}/personas/${p.id}`, { method: 'DELETE' }); await reload(); }}>Remove</button>
         </div>
       ))}
       {editing
@@ -600,7 +605,8 @@ function PersonasEditor({ q }: { q: Question }) {
   );
 }
 
-function PersonaForm({ persona, onDone }: { persona: Partial<Persona>; onDone: () => void }) {
+export function PersonaForm({ persona, onDone }: { persona: Partial<Persona>; onDone: () => void }) {
+  const base = useListBase();
   const { d } = useDiscovery();
   const [start] = useState(() => ({ role_title: persona.role_title ?? '', responsibility: persona.responsibility ?? '', purchase_roles: persona.purchase_roles ?? [], goal: persona.goal ?? '', problem: persona.problem ?? '', is_priority: persona.is_priority ?? true, evidence_status: persona.evidence_status ?? '' }));
   const [f, setF] = useState(start);
@@ -618,7 +624,7 @@ function PersonaForm({ persona, onDone }: { persona: Partial<Persona>; onDone: (
     <form className="card" onSubmit={async (e) => {
       e.preventDefault(); setStatus('saving'); setErr('');
       const body = { roleTitle: f.role_title.trim(), responsibility: f.responsibility || null, purchaseRoles: f.purchase_roles, goal: f.goal || null, problem: f.problem || null, isPriority: f.is_priority, evidenceStatus: f.evidence_status || null };
-      try { await api(`/api/projects/${d.project.id}/personas${persona.id ? `/${persona.id}` : ''}`, { method: persona.id ? 'PUT' : 'POST', json: body }); setStatus('saved'); onDone(); }
+      try { await api(`${base}/personas${persona.id ? `/${persona.id}` : ''}`, { method: persona.id ? 'PUT' : 'POST', json: body }); setStatus('saved'); onDone(); }
       catch (x) { setStatus('failed'); setErr((x as Error).message); }
     }}>
       {field('role_title', "What is this persona's role or job title?", false)}
@@ -652,7 +658,8 @@ function PersonaForm({ persona, onDone }: { persona: Partial<Persona>; onDone: (
 }
 
 // Connections from a problem to the products or services that address it. Many to many; "nothing fits" is allowed.
-function LinksEditor({ q, persona }: { q: Question; persona: Persona | null }) {
+export function LinksEditor({ q, persona }: { q: Question; persona: Persona | null }) {
+  const base = useListBase();
   const { d, reload } = useDiscovery();
   const links = d.links.filter((l) => (l.persona_id ?? null) === (persona?.id ?? null));
   const [editing, setEditing] = useState<Partial<SolutionLink> | null>(links.length ? null : { fit: 'direct' });
@@ -671,7 +678,7 @@ function LinksEditor({ q, persona }: { q: Question; persona: Persona | null }) {
           {l.benefit && <p className="small"><strong>Intended benefit:</strong> {l.benefit}</p>}
           {l.out_of_scope && <p className="small"><strong>Outside its scope:</strong> {l.out_of_scope}</p>}
           <button className="quiet" onClick={() => setEditing(l)}>Edit</button>{' '}
-          <button className="quiet" onClick={async () => { await api(`/api/projects/${d.project.id}/links/${l.id}`, { method: 'DELETE' }); await reload(); }}>Remove</button>
+          <button className="quiet" onClick={async () => { await api(`${base}/links/${l.id}`, { method: 'DELETE' }); await reload(); }}>Remove</button>
         </div>
       ))}
       {editing
@@ -681,7 +688,8 @@ function LinksEditor({ q, persona }: { q: Question; persona: Persona | null }) {
   );
 }
 
-function LinkForm({ link, persona, onDone }: { link: Partial<SolutionLink>; persona: Persona | null; onDone: () => void }) {
+export function LinkForm({ link, persona, onDone }: { link: Partial<SolutionLink>; persona: Persona | null; onDone: () => void }) {
+  const base = useListBase();
   const { d } = useDiscovery();
   const company = !persona;
   const [start] = useState(() => ({ offer_id: link.offer_id ?? '', fit: link.fit ?? 'direct', capability: link.capability ?? '', how_it_helps: link.how_it_helps ?? '', benefit: link.benefit ?? '', out_of_scope: link.out_of_scope ?? '', evidence_status: link.evidence_status ?? '' }));
@@ -698,7 +706,7 @@ function LinkForm({ link, persona, onDone }: { link: Partial<SolutionLink>; pers
     <form className="card" onSubmit={async (e) => {
       e.preventDefault(); setStatus('saving'); setErr('');
       const body = { personaId: persona?.id ?? null, offerId: noOffer ? null : f.offer_id || null, fit: f.fit, capability: f.capability || null, howItHelps: f.how_it_helps || null, benefit: f.benefit || null, outOfScope: f.out_of_scope || null, evidenceStatus: f.evidence_status || null };
-      try { await api(`/api/projects/${d.project.id}/links${link.id ? `/${link.id}` : ''}`, { method: link.id ? 'PUT' : 'POST', json: body }); setStatus('saved'); onDone(); }
+      try { await api(`${base}/links${link.id ? `/${link.id}` : ''}`, { method: link.id ? 'PUT' : 'POST', json: body }); setStatus('saved'); onDone(); }
       catch (x) { setStatus('failed'); setErr((x as Error).message); }
     }}>
       <div className="field">
@@ -769,7 +777,8 @@ function ExamplesInput({ id, value, onChange, onBlur }: { id: string; value: { t
 
 const emptyOffer = { name: '', description: '', intended_customer: '', availability: null, pricing_approach: '', delivery_model: '', priority: null } as unknown as Offer;
 
-function OffersEditor({ q }: { q: Question }) {
+export function OffersEditor({ q }: { q: Question }) {
+  const base = useListBase();
   const { d, reload } = useDiscovery();
   const [editing, setEditing] = useState<Offer | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -785,7 +794,7 @@ function OffersEditor({ q }: { q: Question }) {
           <p className="small muted">{[o.availability && { available: 'Available now', pilot: 'Pilot', planned: 'Planned' }[o.availability], o.priority && `Priority ${o.priority}`].filter(Boolean).join(' · ')}</p>
           <button className="quiet" onClick={() => setEditing(o)}>Edit</button>{' '}
           {removing === o.id
-            ? <><button className="quiet" onClick={async () => { await api(`/api/projects/${d.project.id}/offers/${o.id}`, { method: 'DELETE' }); setRemoving(null); await reload(); }}>Yes, remove it</button>{' '}<button className="quiet" onClick={() => setRemoving(null)}>Keep it</button></>
+            ? <><button className="quiet" onClick={async () => { await api(`${base}/offers/${o.id}`, { method: 'DELETE' }); setRemoving(null); await reload(); }}>Yes, remove it</button>{' '}<button className="quiet" onClick={() => setRemoving(null)}>Keep it</button></>
             : <button className="quiet" onClick={() => setRemoving(o.id)}>Remove</button>}
         </div>
       ))}
@@ -794,7 +803,8 @@ function OffersEditor({ q }: { q: Question }) {
   );
 }
 
-function OfferForm({ offer, onDone }: { offer: Offer; onDone: () => void }) {
+export function OfferForm({ offer, onDone }: { offer: Offer; onDone: () => void }) {
+  const base = useListBase();
   const { d } = useDiscovery();
   const [start] = useState(() => ({ ...offer }));
   const [f, setF] = useState(start);
@@ -820,7 +830,7 @@ function OfferForm({ offer, onDone }: { offer: Offer; onDone: () => void }) {
         priority: f.priority ? Number(f.priority) : null,
       };
       try {
-        await api(`/api/projects/${d.project.id}/offers${offer.id ? `/${offer.id}` : ''}`, { method: offer.id ? 'PUT' : 'POST', json: body });
+        await api(`${base}/offers${offer.id ? `/${offer.id}` : ''}`, { method: offer.id ? 'PUT' : 'POST', json: body });
         setStatus('saved'); onDone();
       } catch (x) { setStatus('failed'); setErr((x as Error).message); }
     }}>

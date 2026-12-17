@@ -131,7 +131,7 @@ function validateValue(inputType: string, options: string[], value: unknown): un
     case 'url': {
       // Stored as a reference only. The app never fetches URLs.
       const s = z.string().max(2000).parse(value).trim();
-      if (s && !/^https?:\/\/|^[\w-]+(\.[\w-]+)+/.test(s)) throw new HttpError(400, 'invalid_url', 'That does not look like a web address.');
+      if (s && !/^https?:\/\/|^[\w-]+(\.[\w-]+)+/.test(s)) throw new HttpError(400, 'invalid_url', 'Enter a web address like example.com, or leave this blank.');
       return s;
     }
     case 'single_select': {

@@ -14,7 +14,7 @@ export const WELCOME = {
     "It's fine to say you don't know yet.",
     "You don't need testimonials or case studies.",
     'Supporting documents are optional.',
-    "Please don't include passwords, patient information, or sensitive personal information.",
+    "Please don't include passwords, health information, or sensitive personal information.",
   ],
   whatHappensNext: [
     'Tell us about your business.',

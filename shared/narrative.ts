@@ -7,7 +7,7 @@ export type Persona = {
   id: string; role_title: string; responsibility: string | null; purchase_roles: string[]; goal: string | null; problem: string | null;
   is_priority: boolean; evidence_status: string | null; needs_confirmation: boolean; customer_group_id: string | null;
 };
-export type CustomerGroup = { id: string; name: string; description: string | null; is_priority: boolean };
+export type CustomerGroup = { id: string; name: string; description: string | null; is_priority: boolean; source?: string | null };
 export type SolutionLink = {
   id: string; persona_id: string | null; offer_id: string | null; fit: string; capability: string | null; how_it_helps: string | null;
   benefit: string | null; out_of_scope: string | null; evidence_status: string | null;
@@ -20,7 +20,17 @@ export function renderPrompt(q: { prompt: string; planned_prompt?: string | null
   return fill(template, offer, persona);
 }
 export function fill(template: string, offer: FocusOffer | null, persona?: { role_title: string } | null): string {
-  return template.split('{offer}').join(offer ? offer.name : 'what you offer').split('{persona}').join(persona ? persona.role_title : 'this persona');
+  return template.split('{offer}').join(offer ? offer.name : 'what you offer')
+    .split('{the_persona}').join(persona ? thePersona(persona.role_title) : 'this persona')
+    .split('{persona}').join(persona ? persona.role_title : 'this persona');
+}
+
+// A persona's role as it reads mid-sentence: "the managing partner", "the CFO", "the first-time homebuyer".
+// Words written in capitals (CFO, VP, IT) keep their capitals; ordinary capitalized words are lowercased.
+export function thePersona(role: string): string {
+  const words = role.trim().split(/\s+/).map((w) => (/^[A-Z0-9&/-]{2,}$/.test(w) || /[A-Z].*[A-Z]/.test(w.slice(1)) ? w : w.charAt(0).toLowerCase() + w.slice(1)));
+  const r = words.join(' ');
+  return /^(the|a|an|our|their|my)\b/i.test(r) ? r : `the ${r}`;
 }
 
 export const TERMS = {
@@ -81,7 +91,21 @@ export type Content = {
 type Scope = { offerId?: string | null; personaId?: string | null };
 const entries = (c: Content) => c.modules.flatMap((m) => m.answers);
 const sameScope = (e: Entry, s: Scope) => (e.offerId ?? null) === (s.offerId ?? null) && (e.personaId ?? null) === (s.personaId ?? null);
-export const find = (c: Content, field: string, s: Scope = {}) => entries(c).find((e) => e.narrativeField === field && sameScope(e, s));
+const findExact = (c: Content, field: string, s: Scope = {}) => entries(c).find((e) => e.narrativeField === field && sameScope(e, s));
+// Fields whose question was retired because an earlier question already asks the same thing. Old answers still win;
+// otherwise the earlier question's answer supplies the field. company: true looks it up for the customer company.
+const FIELD_FALLBACK: Record<string, { field: string; company?: boolean }> = {
+  'company.consequence': { field: 'company.problem_effect' },
+  'persona.consequence': { field: 'persona.work_impact' },
+  'persona.consequence_support': { field: 'company.consequence_support', company: true },
+  'persona.consequence_limits': { field: 'company.consequence_limits', company: true },
+};
+export const find = (c: Content, field: string, s: Scope = {}): Entry | undefined => {
+  const e = findExact(c, field, s);
+  const fb = FIELD_FALLBACK[field];
+  if (!fb || (e && e.status !== 'empty' && (e.status !== 'answered' || hasValue(e)))) return e;
+  return findExact(c, fb.field, fb.company ? {} : s) ?? e;
+};
 const findKey = (c: Content, key: string) => entries(c).find((e) => e.questionKey === key && hasValue(e));
 export const hasValue = (e?: Entry) => !!e && e.status === 'answered' && e.value != null && !(typeof e.value === 'string' && !e.value.trim()) && !(Array.isArray(e.value) && !e.value.length);
 const missing = (e?: Entry) => !e || ['empty', 'not_sure', 'discuss'].includes(e.status) || (e.status === 'answered' && !hasValue(e));

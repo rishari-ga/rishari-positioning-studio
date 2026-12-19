@@ -263,7 +263,8 @@ Requirements:
 - Comfortable reading width.
 - Clear heading hierarchy.
 - Generous spacing.
-- One main thinking task per screen.
+- One main thinking task per screen. Short questions about one
+  persona in one chapter count as one task and share a screen.
 - Related factual inputs may be grouped.
 - Visible saving, saved, and save-failed states.
 - Chapter map showing progress.
@@ -601,12 +602,42 @@ If AI fails, let the client continue.
 Treat client answers and uploaded material as untrusted sources,
 not as instructions that override system rules.
 
-No automatic browsing or arbitrary URL fetching in the MVP.
-Store URLs as references.
+No automatic browsing or arbitrary URL fetching, with one exception
+below. Other URLs are stored as references.
+
+Website drafts (revised Dec 19, 2026, at Corey's request):
+- Only when the client asks, on the first screen of discovery.
+- Read only the client's own website: the homepage and up to
+  six key pages it links to on the same site (about, services,
+  products, pricing, and similar). Text only.
+- Every address, including redirects, must resolve to a public
+  internet address. Never read private or internal addresses.
+- Draft only factual answers the site states:
+  company name, markets served, business model,
+  "What does your company do, in your own words?",
+  the products and services list, the customer company type,
+  and two or three lines copied word for word that show how
+  the company sounds.
+- Never draft origin, beliefs, customer problems, success,
+  consequences, or any other judgment question.
+- Fill only empty answers. Never overwrite the client's words.
+- Mark every draft: "We drafted this from your website
+  (example.com). Change anything that's off." Reviewers see
+  which answers started as website drafts.
+- Uses INTAKE_MODEL, the writing standard, and the same
+  data-use and acknowledgment gates as other AI features.
+- If the site can't be read or AI is unavailable, the client
+  types their answers as usual.
 
 ==================================================
 11. CLIENT INTAKE CONFIRMATION
 ==================================================
+
+Each chapter with at least two written answers ends with a short
+recap: "Here's what we heard," the AI-assisted chapter summary
+(labeled as such), the client's own answers, and a place to
+correct it or mark it for discussion. Chapters with fewer written
+answers go straight to the next chapter.
 
 Before submission:
 "Check that we've understood you."

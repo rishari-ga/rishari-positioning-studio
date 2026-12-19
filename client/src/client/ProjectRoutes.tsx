@@ -8,6 +8,7 @@ import { Welcome } from './Welcome';
 import { ModulePage } from './ModulePage';
 import { ReviewPage, DonePage } from './ReviewPage';
 import { ConnectionsPage } from './Connections';
+import { RecapPage } from './Recap';
 
 type Patch = { questionId: string; offerId: string | null; personaId: string | null; revision: number; value: unknown; status: string; contextNote: string | null; evidenceStatus: string | null; reusedFromKey: string | null };
 // listBase: where list editors (products, personas, customer types, connections) save. Clients use the
@@ -55,6 +56,7 @@ export function ProjectRoutes() {
       <SaveBanner />
       <Routes>
         <Route index element={<Navigate to={`m/${firstOpenModule(d)}/0`} replace />} />
+        <Route path="m/:moduleKey/recap" element={<RecapPage />} />
         <Route path="m/:moduleKey/:step" element={<ModulePage />} />
         <Route path="connections" element={<ConnectionsPage />} />
         <Route path="review" element={<ReviewPage />} />

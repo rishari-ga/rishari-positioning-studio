@@ -201,10 +201,10 @@ describe('client follow-ups', () => {
     await put(c, pid, 'cc_effect', { value: null, status: 'not_sure' }).expect(200);
     expect((await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'cc_effect' }).expect(200)).body.followup).toBeNull();
     script.followup = () => ({ needed: false, kind: 'example', question: '' });
-    await put(c, pid, 'np_keep', { value: 'Weeks of chasing documents every spring.', status: 'answered' }, `?personaId=${ops}`).expect(200);
-    expect((await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'np_keep', personaId: ops }).expect(200)).body.followup).toBeNull();
+    await put(c, pid, 'np_prevent', { value: 'Weeks of chasing documents every spring.', status: 'answered' }, `?personaId=${ops}`).expect(200);
+    expect((await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'np_prevent', personaId: ops }).expect(200)).body.followup).toBeNull();
     expect(counts.followup).toBe(1);
-    expect((await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'np_keep', personaId: ops }).expect(200)).body.followup).toBeNull();
+    expect((await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'np_prevent', personaId: ops }).expect(200)).body.followup).toBeNull();
     expect(counts.followup).toBe(1); // remembered, not asked again
   });
 

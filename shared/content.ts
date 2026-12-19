@@ -53,3 +53,17 @@ export const CONFIRMATION = {
 
 export const EVIDENCE_LABELS = ['Observed', 'Customer-reported', 'Founder belief', 'Hypothetical'] as const;
 export const NOTE_TYPES = ['confirmed', 'interpretation', 'assumption'] as const;
+
+// Website drafts (intake review, Dec 2026). Answers drafted from the client's own website carry this marker
+// in reused_from_key so the client sees where the wording came from and Rishari knows it started as a draft.
+export const WEBSITE_SOURCE = 'website';
+// The only answers a website draft may fill in. Beliefs, problems, success, and consequences stay in the client's own words.
+export const WEBSITE_DRAFT_KEYS = ['m1_company', 'm1_markets', 'm1_model', 'm1_what', 'm10_right'] as const;
+export const WEBSITE_COPY = {
+  heading: 'Start from your website',
+  body: "If you have a website, we can read your homepage and a few key pages and draft some answers for you: what your company does, the basics, your products or services, who you serve, and a few lines that show how you sound. You'll check and edit every draft. Nothing is drafted about your beliefs, your customers' problems, or results. Those need your own words.",
+  button: 'Draft answers from my website',
+  noSite: "No website yet? That's fine. Press Continue and type your answers.",
+  running: 'Reading your homepage and key pages. This usually takes under a minute. Please stay on this screen.',
+  note: (host: string) => `We drafted this from your website (${host}). Change anything that's off, or replace it with your own words.`,
+};

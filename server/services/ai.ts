@@ -95,6 +95,7 @@ export async function nextFollowup(user: CurrentUser, projectId: string, input: 
     'Other answers so far, for spotting contradictions:',
     clientMaterial(materialText(content, { company: p.label }).slice(0, 12_000)),
     later ? `Questions they will see later in this chapter:\n${later}` : '',
+    laterChapters(mods, q.module_id),
   ].filter(Boolean).join('\n\n');
   try {
     const r = await runAi({ projectId, task: `followup:${q.key}`, prompt: P.FOLLOWUP, input: input2, schema: P.followupSchema, source: { fp }, userId: user.id });
@@ -107,6 +108,17 @@ export async function nextFollowup(user: CurrentUser, projectId: string, input: 
   } catch {
     return { followup: null }; // AI trouble never blocks the client
   }
+}
+
+// What later chapters cover, so a follow-up doesn't ask for something the client is about to give us anyway
+// (for example, asking for "one example of your work" right before they list every product or service).
+function laterChapters(mods: Awaited<ReturnType<typeof loadQuestionnaire>>, moduleId: string): string {
+  const i = mods.findIndex((m) => m.id === moduleId);
+  const rest = mods.slice(i + 1).map((m) => m.title);
+  if (!rest.length) return '';
+  const lists = mods.slice(i + 1).some((m) => m.questions.some((x: { kind: string }) => x.kind === 'offer_list'))
+    ? ' A later chapter asks them to list every product or service they offer, one by one.' : '';
+  return `Later in discovery: ${rest.join(', ')}.${lists}`;
 }
 
 export async function answerFollowup(user: CurrentUser, projectId: string, id: string, input: z.infer<typeof followupAnswer>) {

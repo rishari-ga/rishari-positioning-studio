@@ -288,6 +288,23 @@ fieldset.evidence legend { font-size: 0.85rem; font-weight: 600; margin-bottom: 
 .drawer .progress-text { display: none; }
 @media (max-width: 600px) { .strip-long { display: none; } }
 
+/* Intake review, Dec 2026: persona screens with several questions, website drafts, and phones. */
+.group-note { margin: -0.5rem 0 1.5rem; }
+.grouped-q { border-top: 1px solid var(--hairline); padding-top: 2rem; margin-top: 2rem; }
+.grouped-q .question-prompt { font-size: clamp(1.25rem, 2.4vw, 1.5rem); }
+.draft-note { margin: 0 0 0.5rem; }
+.draft-note .tag { margin-left: 0; margin-right: 0.35rem; }
+.ok-card { background: var(--grey); border: 0; margin-top: 1rem; }
+@media (max-width: 600px) {
+  /* The answer box should be on the first screen: smaller question, shorter chapter intro, no sticky bar over the typing. */
+  .focus-main .question-prompt { font-size: 1.45rem; line-height: 1.2; }
+  .focus .why { font-size: 0.9rem; margin-bottom: 1.25rem; }
+  .focus .chapter-title { font-size: 1rem; margin-bottom: 0.25rem; }
+  .focus .eyebrow { margin-bottom: 0.4rem; }
+  .focus .thinking { font-size: 0.85rem; }
+  .nav-row.sticky { position: static; backdrop-filter: none; background: none; margin-top: 2rem; }
+}
+
 /* ---------- Connection flow ---------- */
 .flow-score { color: var(--caption); font-weight: 600; margin: 0.25rem 0 0.75rem; }
 ol.flow { list-style: none; margin: 0 0 1rem; padding: 0; counter-reset: node; }

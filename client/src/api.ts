@@ -57,7 +57,7 @@ import type { Persona, CustomerGroup, SolutionLink, ConnectionReview } from '@sh
 export type EarlierAnswer = { question_key: string; prompt: string; offer_name: string | null; value: unknown; status: string };
 export type Offer = {
   id: string; name: string; description: string | null; intended_customer: string | null; availability: 'available' | 'pilot' | 'planned' | null;
-  pricing_approach: string | null; delivery_model: string | null; priority: number | null; in_scope?: boolean;
+  pricing_approach: string | null; delivery_model: string | null; priority: number | null; in_scope?: boolean; source?: string | null;
 };
 export type Attachment = { id: string; module_id: string | null; original_name: string; mime_type: string; size_bytes: number; created_at: string };
 export type Discovery = {
@@ -75,7 +75,10 @@ export type Discovery = {
   links: SolutionLink[];
   connectionReviews: ConnectionReview[];
   earlierAnswers: EarlierAnswer[];
+  // Drafts made from the client's website, if they asked for them.
+  prefill?: WebsitePrefill | null;
 };
+export type WebsitePrefill = { url: string; status: 'running' | 'done' | 'failed'; applied_at: string | null; drafted: string[]; pages: string[]; message: string | null };
 export const priorityPersonas = (d: Pick<Discovery, 'personas'>) => d.personas.filter((p) => p.is_priority);
 
 export const findAnswer = (d: Pick<Discovery, 'answers'>, questionId: string, offerId: string | null, personaId: string | null = null) =>

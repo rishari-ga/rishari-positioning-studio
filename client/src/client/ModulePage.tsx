@@ -4,7 +4,8 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, authHeader, hasContent, findAnswer, priorityPersonas } from '../api';
 import type { Discovery, Module, Question, Offer, FocusOffer, Persona, CustomerGroup, SolutionLink } from '../api';
 import { EVIDENCE_LABELS } from '@shared/content';
-import { renderPrompt, fill, EVIDENCE_OPTIONS, PURCHASE_ROLES, FIT_OPTIONS, TERMS } from '@shared/narrative';
+import { renderPrompt, fill, thePersona, EVIDENCE_OPTIONS, PURCHASE_ROLES, FIT_OPTIONS, TERMS } from '@shared/narrative';
+import { WebsiteStep, WebsiteDraftNote } from './Website';
 import { useDiscovery, DiscoveryCtx } from './ProjectRoutes';
 import { useAutosave } from './useAutosave';
 import type { Draft, SaveStatus } from './useAutosave';
@@ -14,69 +15,99 @@ import { saveTracker } from './saveTracker';
 import { returnToReview } from './returnToReview';
 import wordmarkWhite from '../assets/wordmark-white@2x.png';
 
-export type Step =
-  | { kind: 'fields'; questions: Question[] }
-  | { kind: 'question'; question: Question; offer: FocusOffer | null; persona: Persona | null; probes: Question[] };
+// A chapter ends with a short recap when the client wrote at least two answers in it.
+export function showsRecap(d: Discovery, m: Module): boolean {
+  const ids = new Set(m.questions.filter((q) => q.input_type === 'long_text' && q.kind !== 'probe').map((q) => q.id));
+  return d.answers.filter((a) => ids.has(a.question_id) && a.status === 'answered' && typeof a.value === 'string' && a.value.trim()).length >= 2;
+}
+// Where Continue goes after a chapter (and its recap).
+export function afterChapter(d: Discovery, mi: number): string {
+  return mi < d.modules.length - 1 ? `/p/${d.project.id}/m/${d.modules[mi + 1].key}/0` : `/p/${d.project.id}/connections`;
+}
 
-// Company questions in order. A run of persona questions repeats for each priority persona (persona by persona);
-// a run of offer questions repeats for each focus offer. Probes ride on their core question's screen.
+// A question with the optional probes that ride on its screen.
+export type StepItem = { question: Question; probes: Question[] };
+export type Step =
+  | { kind: 'website'; question: Question }
+  | { kind: 'fields'; questions: Question[] }
+  | { kind: 'question'; question: Question; offer: FocusOffer | null; persona: Persona | null; probes: Question[]; group: StepItem[] };
+
+// Question types that each need a screen of their own (lists with their own add forms).
+const OWN_SCREEN = new Set(['offer_list', 'customer_groups', 'personas', 'solution_links', 'persona_fields', 'stakeholder_map']);
+
+// Company questions in order, one per screen. A run of offer questions repeats for each focus offer.
+// A run of persona questions becomes one screen per priority persona, so the client describes one person at a time
+// instead of answering the same three questions on six screens. Probes ride on their core question's screen.
+// The website, when the chapter asks for it, gets a screen of its own first so it can draft the answers that follow.
 export function moduleSteps(m: Module, focus: FocusOffer[], personas: Persona[]): Step[] {
-  const fields = m.questions.filter((q) => q.kind === 'field');
+  const website = m.questions.find((q) => q.kind === 'field' && q.key === 'm1_website');
+  const fields = m.questions.filter((q) => q.kind === 'field' && q !== website);
   const main = m.questions.filter((q) => q.kind !== 'field' && q.kind !== 'probe');
   const probesOf = (q: Question) => m.questions.filter((p) => p.kind === 'probe' && p.probe_of === q.key);
-  const steps: Step[] = fields.length ? [{ kind: 'fields', questions: fields }] : [];
+  const steps: Step[] = [];
+  if (website) steps.push({ kind: 'website', question: website });
+  if (fields.length) steps.push({ kind: 'fields', questions: fields });
   const scopeOf = (q: Question) => (q.per_persona ? 'persona' : q.per_offer && focus.length ? 'offer' : 'company');
   for (let i = 0; i < main.length;) {
     const scope = scopeOf(main[i]);
     let j = i;
     while (j < main.length && scopeOf(main[j]) === scope && (scope !== 'company' || j === i)) j++;
     const run = main.slice(i, j);
-    if (scope === 'persona') for (const p of personas) for (const q of run) steps.push({ kind: 'question', question: q, offer: null, persona: p, probes: probesOf(q) });
-    else if (scope === 'offer') for (const o of focus) for (const q of run) steps.push({ kind: 'question', question: q, offer: o, persona: null, probes: probesOf(q) });
-    else for (const q of run) steps.push({ kind: 'question', question: q, offer: null, persona: null, probes: probesOf(q) });
+    if (scope === 'persona') {
+      // Consecutive written questions about one persona share a screen; list editors keep their own.
+      const chunks: Question[][] = [];
+      for (const q of run) {
+        const last = chunks[chunks.length - 1];
+        if (last && !OWN_SCREEN.has(q.kind) && !OWN_SCREEN.has(last[0].kind)) last.push(q); else chunks.push([q]);
+      }
+      for (const p of personas) for (const c of chunks) {
+        steps.push({ kind: 'question', question: c[0], offer: null, persona: p, probes: probesOf(c[0]), group: c.slice(1).map((q) => ({ question: q, probes: probesOf(q) })) });
+      }
+    }
+    else if (scope === 'offer') for (const o of focus) for (const q of run) steps.push({ kind: 'question', question: q, offer: o, persona: null, probes: probesOf(q), group: [] });
+    else for (const q of run) steps.push({ kind: 'question', question: q, offer: null, persona: null, probes: probesOf(q), group: [] });
     i = j;
   }
   return steps;
 }
 const stepsFor = (d: Discovery, m: Module) => moduleSteps(m, d.focusOffers, priorityPersonas(d));
+// Every main question on a question screen (not probes).
+export const stepQuestions = (s: Extract<Step, { kind: 'question' }>) => [s.question, ...s.group.map((g) => g.question)];
 
-function stepDone(d: Discovery, s: Step): boolean {
-  if (s.kind === 'fields') return true;
-  const q = s.question;
+function questionDone(d: Discovery, q: Question, offer: FocusOffer | null, persona: Persona | null): boolean {
   if (q.kind === 'offer_list') return d.offers.length > 0;
   if (q.kind === 'customer_groups') return d.customerGroups.length > 0;
   if (q.kind === 'personas') return d.personas.length > 0;
-  if (q.kind === 'solution_links') return d.links.some((l) => (l.persona_id ?? null) === (s.persona?.id ?? null));
+  if (q.kind === 'solution_links') return d.links.some((l) => (l.persona_id ?? null) === (persona?.id ?? null));
   if (q.kind === 'persona_fields') return priorityPersonas(d).some((p) => hasContent(findAnswer(d, q.id, null, p.id)));
-  return hasContent(findAnswer(d, q.id, s.offer?.id ?? null, s.persona?.id ?? null));
+  return hasContent(findAnswer(d, q.id, offer?.id ?? null, persona?.id ?? null));
 }
+const fieldDone = (d: Discovery, q: Question) => { const a = findAnswer(d, q.id, null, null); return !!a && a.status !== 'empty'; };
 
-// Counts questions, not screens: a screen of short fields (name, website...) counts each field.
+// Counts questions, not screens: a screen of short fields (name, website...) counts each field,
+// and a persona screen counts each of its questions.
 export function moduleCounts(d: Discovery, m: Module): { done: number; total: number } {
   let done = 0, total = 0;
   for (const s of stepsFor(d, m)) {
-    if (s.kind === 'question') { total += 1; if (stepDone(d, s)) done += 1; continue; }
-    if (s.kind === 'fields') for (const q of s.questions) {
-      total += 1;
-      const a = findAnswer(d, q.id, null, null);
-      if (a && a.status !== 'empty') done += 1;
-    }
+    if (s.kind === 'question') { for (const q of stepQuestions(s)) { total += 1; if (questionDone(d, q, s.offer, s.persona)) done += 1; } continue; }
+    for (const q of s.kind === 'website' ? [s.question] : s.questions) { total += 1; if (fieldDone(d, q)) done += 1; }
   }
   return { done, total };
 }
 function moduleState(d: Discovery, m: Module): 'none' | 'partial' | 'done' {
-  const steps = stepsFor(d, m).filter((s) => s.kind === 'question');
-  if (!steps.length) return 'none';
-  const done = steps.filter((s) => stepDone(d, s)).length;
-  return done === 0 ? 'none' : done === steps.length ? 'done' : 'partial';
+  const qs = stepsFor(d, m).flatMap((s) => (s.kind === 'question' ? stepQuestions(s).map((q) => questionDone(d, q, s.offer, s.persona)) : []));
+  if (!qs.length) return 'none';
+  const done = qs.filter(Boolean).length;
+  return done === 0 ? 'none' : done === qs.length ? 'done' : 'partial';
 }
 
 export function stepIndexFor(d: Discovery, questionKey: string, offerId: string | null, personaId: string | null = null): { moduleKey: string; index: number } | null {
   for (const m of d.modules) {
     const steps = stepsFor(d, m);
-    const i = steps.findIndex((s) => s.kind === 'fields'
-      ? s.questions.some((q) => q.key === questionKey)
-      : (s.question.key === questionKey || s.probes.some((p) => p.key === questionKey)) && (s.offer?.id ?? null) === offerId && (s.persona?.id ?? null) === personaId);
+    const i = steps.findIndex((s) => s.kind === 'website' ? s.question.key === questionKey
+      : s.kind === 'fields' ? s.questions.some((q) => q.key === questionKey)
+      : [{ question: s.question, probes: s.probes }, ...s.group].some((g) => g.question.key === questionKey || g.probes.some((p) => p.key === questionKey))
+        && (s.offer?.id ?? null) === offerId && (s.persona?.id ?? null) === personaId);
     if (i >= 0) return { moduleKey: m.key, index: i };
   }
   return null;
@@ -180,7 +211,7 @@ function ContextBox({ persona, show }: { persona: Persona | null; show: ('goal' 
   if (show.includes('benefit')) rows.push(['Intended benefit', links.map((l) => l.benefit).filter(Boolean).join('; ') || null]);
   return (
     <div className="card" style={{ background: 'var(--grey)', border: 0 }}>
-      <p className="small" style={{ fontWeight: 600, marginBottom: '0.4rem' }}>{company ? 'What you told us about the customer company' : `What you told us about the ${persona!.role_title} persona`}</p>
+      <p className="small" style={{ fontWeight: 600, marginBottom: '0.4rem' }}>{company ? 'What you told us about the customer company' : `What you told us about ${thePersona(persona!.role_title)}`}</p>
       {rows.map(([k, v]) => <p key={k} className="small" style={{ marginBottom: '0.2rem' }}><strong>{k}:</strong> {v ?? <span className="muted">Not answered yet</span>}</p>)}
       <p className="small" style={{ margin: '0.4rem 0 0' }}><Link to={`/p/${d.project.id}/m/${company ? 'customer_company' : 'customer_personas'}/0`}>Change this</Link></p>
     </div>
@@ -194,7 +225,7 @@ function textOf(d: Discovery, key: string): string | null {
 
 const CONTEXT: Record<string, ('goal' | 'problem' | 'offers' | 'benefit')[]> = {
   cc_effect: ['problem'], p_work: ['goal', 'problem'], sl_company: ['goal', 'problem'], sl_persona: ['goal', 'problem'],
-  sc_company: ['goal', 'problem', 'offers'], sp_do: ['goal', 'problem', 'offers', 'benefit'], nc_keep: ['problem'], np_keep: ['problem'],
+  sc_company: ['goal', 'problem', 'offers'], sp_do: ['goal', 'problem', 'offers', 'benefit'], nc_harder: ['problem'], np_prevent: ['problem'],
 };
 
 export function ModulePage() {
@@ -217,11 +248,20 @@ export function ModulePage() {
   const needsPersonas = m.questions.some((q) => q.per_persona) && priorityPersonas(d).length === 0;
 
   // Never leave a screen with an unsaved answer: save everything first, and stay put if a save fails.
-  const go = async (to: string) => {
+  const go = async (to: string, opts: { requireOffers?: boolean } = {}) => {
+    // Simple one-line lists (customer company types) save themselves on Continue.
+    if (!(await saveTracker.commitForms())) {
+      setBlocked(saveTracker.formError() ?? "That didn't save. Check it, then press Continue again.");
+      return;
+    }
     const form = saveTracker.dirtyForm();
     if (form) {
-      setBlocked(`You have ${form} that isn't saved yet. Press Save, or Cancel to discard it, then continue.`);
+      setBlocked(`You have ${form} that isn't saved yet. Save it, or press Cancel to discard it, then continue.`);
       document.querySelector('form.card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (opts.requireOffers && !d.offers.length) {
+      setBlocked('Add at least one product or service before you continue, even one that is still planned. Later chapters ask about it.');
       return;
     }
     setLeaving(true);
@@ -235,10 +275,11 @@ export function ModulePage() {
     setBlocked(null);
     nav(to);
   };
+  const requireOffers = s.kind === 'question' && s.question.kind === 'offer_list';
   const next = () => {
-    if (!isLast) void go(`/p/${d.project.id}/m/${m.key}/${si + 1}`);
-    else if (mi < d.modules.length - 1) void go(`/p/${d.project.id}/m/${d.modules[mi + 1].key}/0`);
-    else void go(`/p/${d.project.id}/connections`);
+    if (!isLast) void go(`/p/${d.project.id}/m/${m.key}/${si + 1}`, { requireOffers });
+    else if (showsRecap(d, m)) void go(`/p/${d.project.id}/m/${m.key}/recap`, { requireOffers });
+    else void go(afterChapter(d, mi), { requireOffers });
   };
   const back = () => {
     if (si > 0) void go(`/p/${d.project.id}/m/${m.key}/${si - 1}`);
@@ -247,6 +288,7 @@ export function ModulePage() {
   const persona = s.kind === 'question' ? s.persona : null;
   const offer = s.kind === 'question' ? s.offer : null;
   const heading = s.kind === 'question' && s.question.heading_template ? fill(s.question.heading_template, offer, persona) : null;
+  const grouped = s.kind === 'question' && s.group.length > 0;
 
   return (
     <div className="focus">
@@ -255,7 +297,7 @@ export function ModulePage() {
         {si === 0 && mi === 0 && <ClarificationBanner />}
         <p className="eyebrow">Step {si + 1} of {steps.length}{offer ? <> &middot; {offer.name}</> : null}{persona ? <> &middot; {persona.role_title}</> : null}</p>
         <h1 ref={headingRef} tabIndex={-1} className="chapter-title">{m.title}</h1>
-        {si === 0 ? <p className="why">{m.why}{m.opening ? <><br />{m.opening}</> : null}</p> : <p className="why-short">{m.why}</p>}
+        {si === 0 && <p className="why">{m.why}{m.opening ? <><br />{m.opening}</> : null}</p>}
         {si === 0 && m.key === 'customer_company' && (
           <p className="skip-row"><Link className="button secondary" to={`/p/${d.project.id}/m/customer_personas/0`}>We sell to consumers. Skip this chapter.</Link></p>
         )}
@@ -268,17 +310,26 @@ export function ModulePage() {
         {s.kind === 'question' && s.question.part_label && <p className="part-label">{s.question.part_label}</p>}
         {heading && <h2 className="persona-heading">{heading}</h2>}
         {s.kind === 'question' && CONTEXT[s.question.key] && <ContextBox persona={persona} show={CONTEXT[s.question.key]} />}
+        {grouped && <p className="small muted group-note">{s.group.length + 1} short questions about {thePersona(persona!.role_title)}. Answer what you know and skip the rest.</p>}
 
-        {s.kind === 'fields'
-          ? s.questions.map((q) => <QuestionEditor key={q.id} q={q} offer={null} persona={null} compact />)
+        {s.kind === 'website'
+          ? <WebsiteStep editor={<QuestionEditor key={s.question.id} q={s.question} offer={null} persona={null} compact />} />
+          : s.kind === 'fields'
+          ? s.questions.map((q) => <QuestionEditor key={`${q.id}-${d.prefill?.applied_at ?? ''}`} q={q} offer={null} persona={null} compact />)
           : s.question.kind === 'offer_list' ? <OffersEditor q={s.question} />
           : s.question.kind === 'customer_groups' ? <GroupsEditor q={s.question} />
           : s.question.kind === 'personas' ? <PersonasEditor q={s.question} />
           : s.question.kind === 'solution_links' ? <LinksEditor key={`${s.question.id}-${persona?.id}`} q={s.question} persona={persona} />
           : s.question.kind === 'persona_fields' ? <PersonaFields q={s.question} />
           : <>
-              <QuestionEditor key={`${s.question.id}-${offer?.id}-${persona?.id}`} q={s.question} offer={offer} persona={persona} />
+              <QuestionEditor key={`${s.question.id}-${offer?.id}-${persona?.id}-${d.prefill?.applied_at ?? ''}`} q={s.question} offer={offer} persona={persona} />
               <Probes key={`p-${s.question.id}-${offer?.id}-${persona?.id}`} core={s.question} probes={s.probes} offer={offer} persona={persona} />
+              {s.group.map((g) => (
+                <div className="grouped-q" key={g.question.id}>
+                  <QuestionEditor key={`${g.question.id}-${persona?.id}`} q={g.question} offer={offer} persona={persona} />
+                  <Probes key={`p-${g.question.id}-${persona?.id}`} core={g.question} probes={g.probes} offer={offer} persona={persona} />
+                </div>
+              ))}
             </>}
 
         {isLast && <ModuleAttachments moduleKey={m.key} />}
@@ -289,23 +340,33 @@ export function ModulePage() {
           {fromReview
             ? <button className="secondary return-review" disabled={leaving} onClick={() => void go(`/p/${d.project.id}/review`)}>Back to check and submit</button>
             : <span className="small muted nav-hint">{leaving ? 'Saving...' : 'Your answers save as you type.'}</span>}
-          <button onClick={next} disabled={leaving}>{isLast && mi === d.modules.length - 1 ? 'Check how it connects' : 'Continue'}</button>
+          <button onClick={next} disabled={leaving}>{isLast && mi === d.modules.length - 1 && !showsRecap(d, m) ? 'Check how it connects' : 'Continue'}</button>
         </div>
       </main>
     </div>
   );
 }
 
-// Overall progress across every question screen, with a rough time estimate.
+// Minutes a thoughtful written answer takes, on average. Short fields and lists are quicker, long answers slower.
+export const MINUTES_PER_QUESTION = 1.5;
+// Personas we expect most clients to add, so the estimate doesn't jump up the moment they add them.
+const EXPECTED_PERSONAS = 2;
+
+// Overall progress across every question, with a rough time estimate.
+export function overallProgress(d: Discovery) {
+  let done = 0, total = 0;
+  for (const mod of d.modules) { const c = moduleCounts(d, mod); done += c.done; total += c.total; }
+  // Before any personas exist, count the persona questions they are likely to see.
+  const perPersona = d.modules.flatMap((mod) => mod.questions).filter((q) => q.per_persona && q.kind !== 'probe').length;
+  const expected = priorityPersonas(d).length === 0 ? perPersona * EXPECTED_PERSONAS : 0;
+  const left = total - done + expected;
+  return { done, total, left, mins: Math.max(5, Math.round((left * MINUTES_PER_QUESTION) / 5) * 5), pct: total ? Math.round((done / total) * 100) : 0 };
+}
 function useOverallProgress() {
   const { d } = useDiscovery();
-  const all = d.modules.flatMap((mod) => stepsFor(d, mod).filter((x) => x.kind === 'question'));
-  const done = all.filter((x) => stepDone(d, x)).length;
-  const left = all.length - done;
-  // Most screens take about a minute; rounded so the estimate doesn't flicker.
-  const mins = Math.max(5, Math.round(left / 5) * 5);
+  const { left, mins, pct } = overallProgress(d);
   const time = mins >= 60 ? `About ${Math.floor(mins / 60)} hr${mins % 60 ? ` ${mins % 60} min` : ''} left` : `About ${mins} min left`;
-  return { pct: all.length ? Math.round((done / all.length) * 100) : 0, left, label: left === 0 ? 'All questions answered' : time };
+  return { pct, left, label: left === 0 ? 'All questions answered' : time };
 }
 
 // A slim strip above the question: where you are, how far along, and the full chapter list in a drawer.
@@ -418,7 +479,8 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
 
   const setValue = (value: unknown, immediate = false) => {
     const st = special && draft.status !== 'not_applicable' ? draft.status : filled(value) ? 'answered' : 'empty';
-    setDraft({ ...draft, value, status: st, reusedFromKey: null }, immediate);
+    // A website draft stays marked as one after edits, so Rishari knows where the wording started.
+    setDraft({ ...draft, value, status: st, reusedFromKey: draft.reusedFromKey === 'website' && filled(value) ? 'website' : null }, immediate);
   };
   const toggle = (st: 'not_sure' | 'discuss' | 'not_applicable') => {
     setDraft({ ...draft, status: draft.status === st ? (filled(draft.value) ? 'answered' : 'empty') : st }, true);
@@ -450,6 +512,7 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
         <fieldset className="field" aria-describedby={helpId}>
           <legend>{prompt}</legend>
           {q.help_text && <p className="help" id={helpId}>{q.help_text}</p>}
+          {draft.reusedFromKey === 'website' && <WebsiteDraftNote />}
           <div className="choices">
             {q.options.map((o) => (
               <label key={o} className="choice">
@@ -482,7 +545,8 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
           <button type="button" className="quiet" onClick={() => setReuseDismissed(true)}>I'll answer again</button>
         </div>
       )}
-      {draft.reusedFromKey && <p className="small muted">Copied from an earlier answer at your request. Edit it if anything is different here.</p>}
+      {draft.reusedFromKey === 'website' ? <WebsiteDraftNote />
+        : draft.reusedFromKey && <p className="small muted">Copied from an earlier answer at your request. Edit it if anything is different here.</p>}
       {input}
       {q.asks_evidence && filled(draft.value) && draft.status === 'answered' && (
         <fieldset className="evidence">
@@ -513,11 +577,13 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
 function useListBase(): string { const c = useContext(DiscoveryCtx); return c?.listBase ?? `/api/projects/${c?.d.project.id}`; }
 
 // Registers an add/edit form so Continue and Back stop instead of throwing away typing that hasn't been saved.
-function useUnsavedForm(label: string, current: unknown, initial: unknown) {
-  const latest = useRef({ current, initial });
-  latest.current = { current, initial };
+// Pass commit for a form simple enough to save itself on Continue (it returns an error message, or null when saved).
+function useUnsavedForm(label: string, current: unknown, initial: unknown, commit?: () => Promise<string | null>) {
+  const latest = useRef({ current, initial, commit });
+  latest.current = { current, initial, commit };
   const id = useRef(Math.random().toString(36).slice(2));
-  useEffect(() => saveTracker.registerForm(id.current, label, () => JSON.stringify(latest.current.current) !== JSON.stringify(latest.current.initial)), [label]);
+  useEffect(() => saveTracker.registerForm(id.current, label, () => JSON.stringify(latest.current.current) !== JSON.stringify(latest.current.initial),
+    commit ? () => latest.current.commit!() : undefined), [label]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 function PersonaFields({ q }: { q: Question }) {
@@ -539,7 +605,12 @@ export function GroupsEditor({ q }: { q: Question }) {
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   const found = useReuse(q);
-  useUnsavedForm('a customer company type', name.trim(), '');
+  const add = async (): Promise<string | null> => {
+    try { await api(`${base}/customer-groups`, { method: 'POST', json: { name: name.trim() } }); setName(''); await reload(); return null; }
+    catch (x) { return (x as Error).message; }
+  };
+  // Typing a type and pressing Continue (without Add) saves it, instead of stopping the client.
+  useUnsavedForm('a customer company type', name.trim(), '', add);
   const groups = d.customerGroups;
   return (
     <div className="field">
@@ -554,7 +625,7 @@ export function GroupsEditor({ q }: { q: Question }) {
               <div key={g.id} style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                 <label className="choice" style={{ flex: 1 }}>
                   <input type="radio" name="priority-group" checked={g.is_priority} onChange={async () => { await api(`${base}/customer-groups/${g.id}`, { method: 'PUT', json: { name: g.name, isPriority: true } }); await reload(); }} />
-                  <span>{g.name}{g.is_priority && <span className="tag">Focus first</span>}</span>
+                  <span>{g.name}{g.is_priority && <span className="tag">Focus first</span>}{g.source === 'website' && <span className="tag">Drafted from your website</span>}</span>
                 </label>
                 <button type="button" className="link small" onClick={async () => { await api(`${base}/customer-groups/${g.id}`, { method: 'DELETE' }); await reload(); }}>Remove</button>
               </div>
@@ -564,8 +635,8 @@ export function GroupsEditor({ q }: { q: Question }) {
       )}
       <form onSubmit={async (e) => {
         e.preventDefault(); setErr('');
-        try { await api(`${base}/customer-groups`, { method: 'POST', json: { name: name.trim() } }); setName(''); await reload(); }
-        catch (x) { setErr((x as Error).message); }
+        const problem = await add();
+        if (problem) setErr(problem);
       }}>
         <label htmlFor="cg-name" className="sr-only">Type of customer company</label>
         <input id="cg-name" type="text" value={name} placeholder={groups.length ? 'Add another type of customer company' : 'For example: small accounting firms'} onChange={(e) => setName(e.target.value)} />
@@ -775,6 +846,14 @@ function ExamplesInput({ id, value, onChange, onBlur }: { id: string; value: { t
   );
 }
 
+// Stored as a number (1 = most important); shown to clients in words.
+export const PRIORITY_OPTIONS = [
+  { value: 1, label: 'Our main focus right now' },
+  { value: 2, label: 'Important, but not the main focus' },
+  { value: 3, label: 'Lower priority or later' },
+];
+export const priorityLabel = (p: number | string | null | undefined) => (p == null || p === '' ? null : PRIORITY_OPTIONS.find((o) => String(o.value) === String(p))?.label ?? `Priority ${p}`);
+
 const emptyOffer = { name: '', description: '', intended_customer: '', availability: null, pricing_approach: '', delivery_model: '', priority: null } as unknown as Offer;
 
 export function OffersEditor({ q }: { q: Question }) {
@@ -791,7 +870,8 @@ export function OffersEditor({ q }: { q: Question }) {
         <div className="card" key={o.id}>
           <h3>{o.name}</h3>
           {o.description && <p>{o.description}</p>}
-          <p className="small muted">{[o.availability && { available: 'Available now', pilot: 'Pilot', planned: 'Planned' }[o.availability], o.priority && `Priority ${o.priority}`].filter(Boolean).join(' · ')}</p>
+          {o.source === 'website' && <p className="small"><span className="tag">Drafted from your website</span> Check the details, then press Edit and Save to confirm.</p>}
+          <p className="small muted">{[o.availability && { available: 'Available now', pilot: 'Pilot', planned: 'Planned' }[o.availability], priorityLabel(o.priority)].filter(Boolean).join(' · ')}</p>
           <button className="quiet" onClick={() => setEditing(o)}>Edit</button>{' '}
           {removing === o.id
             ? <><button className="quiet" onClick={async () => { await api(`${base}/offers/${o.id}`, { method: 'DELETE' }); setRemoving(null); await reload(); }}>Yes, remove it</button>{' '}<button className="quiet" onClick={() => setRemoving(null)}>Keep it</button></>
@@ -846,9 +926,12 @@ export function OfferForm({ offer, onDone }: { offer: Offer; onDone: () => void 
       {txt('pricing_approach', 'Pricing approach (optional)')}
       {txt('delivery_model', 'How it is delivered')}
       <div className="field">
-        <label htmlFor="of-priority">Priority</label>
-        <p className="help">1 is the most important right now.</p>
-        <input id="of-priority" type="text" inputMode="numeric" value={f.priority ?? ''} onChange={(e) => set('priority', e.target.value.replace(/\D/g, '') || null)} />
+        <label htmlFor="of-priority">How important is it right now?</label>
+        <select id="of-priority" value={f.priority ?? ''} onChange={(e) => set('priority', e.target.value || null)} style={{ maxWidth: '22rem' }}>
+          <option value="">Choose one</option>
+          {PRIORITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          {f.priority && !PRIORITY_OPTIONS.some((o) => String(o.value) === String(f.priority)) && <option value={f.priority as unknown as string}>Priority {String(f.priority)}</option>}
+        </select>
       </div>
       <SaveIndicator status={status} error={err} />
       <button type="submit" disabled={!f.name.trim() || status === 'saving'}>Save</button>{' '}

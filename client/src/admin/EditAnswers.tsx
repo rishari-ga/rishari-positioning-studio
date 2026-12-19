@@ -21,13 +21,16 @@ function itemsFor(d: Discovery, m: Module): Item[] {
   const personas = priorityPersonas(d);
   const out: Item[] = [];
   for (const s of moduleSteps(m, d.focusOffers, personas)) {
+    if (s.kind === 'website') { out.push({ q: s.question, offer: null, persona: null }); continue; }
     if (s.kind === 'fields') { s.questions.forEach((q) => out.push({ q, offer: null, persona: null })); continue; }
     if (s.question.kind === 'persona_fields') {
       personas.forEach((p) => out.push({ q: { ...s.question, prompt: `${s.question.prompt} (${p.role_title})`, input_type: 'long_text' }, offer: null, persona: p }));
       continue;
     }
-    out.push({ q: s.question, offer: s.offer, persona: s.persona });
-    s.probes.forEach((pq) => out.push({ q: pq, offer: s.offer, persona: s.persona }));
+    for (const g of [{ question: s.question, probes: s.probes }, ...s.group]) {
+      out.push({ q: g.question, offer: s.offer, persona: s.persona });
+      g.probes.forEach((pq) => out.push({ q: pq, offer: s.offer, persona: s.persona }));
+    }
   }
   return out.filter((i) => LISTS.has(i.q.kind) || EDITABLE.has(i.q.input_type));
 }

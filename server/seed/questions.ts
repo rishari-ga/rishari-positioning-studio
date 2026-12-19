@@ -66,8 +66,8 @@ const BASE_MODULES: SeedModule[] = [
     ],
   },
   {
-    key: 'origin', title: 'Origin and conviction', revision: 2,
-    why: 'Your why. The reason this business exists is often what makes it different.',
+    key: 'origin', title: 'Origin and conviction', revision: 3,
+    why: 'The reason this business exists is often what makes it different.',
     questions: [
       core('m2_necessary', 'Why did you start this business?', {
         revision: 2,
@@ -92,9 +92,9 @@ const BASE_MODULES: SeedModule[] = [
     why: 'The company story and the story for each product or service may need to do different jobs.',
     opening: 'A product or service is what you sell to help a customer solve a problem. List each one separately.',
     questions: [
-      { key: 'm3_offers', kind: 'offer_list', input: 'offer_list', prompt: 'List what you offer, or plan to offer.', help: 'Add each product or service separately. Pricing is optional.', allowNotSure: false },
-      core('m3_most', 'Which offer matters most right now?'),
-      core('m3_different', 'Which offers serve different people or solve different problems?'),
+      { key: 'm3_offers', kind: 'offer_list', input: 'offer_list', prompt: 'List what you offer, or plan to offer.', help: 'Add each product or service separately, including planned ones. Add at least one so we can ask about it later. Pricing is optional.', allowNotSure: false, revision: 2 },
+      core('m3_most', 'Which product or service matters most right now?', { revision: 2 }),
+      core('m3_different', 'Which of your products or services serve different people or solve different problems?', { revision: 2 }),
     ],
   },
   {
@@ -133,8 +133,8 @@ const BASE_MODULES: SeedModule[] = [
     questions: [
       core('m7_instead', 'If customers did not work with your company, how would they address the broader need you help with?', { revision: 2 }),
       core('m7_why', 'Why might they choose that alternative?'),
-      core('m7_short', 'Where does it fall short for your best-fit customer?'),
-      core('m7_misunderstand', 'What do people misunderstand about your offer?'),
+      core('m7_short', 'Where do those alternatives fall short for your best-fit customer?', { revision: 2 }),
+      core('m7_misunderstand', 'What do people misunderstand about what you offer?', { revision: 2 }),
     ],
   },
   {
@@ -369,15 +369,15 @@ const PERSONA_MODULES: SeedModule[] = [
       cq('pr_prevents', 'What does this problem prevent the customer company from doing?', { field: 'company.prevents' }),
       cq('pr_affected', 'Who else in the business is affected?', { field: 'company.affected', evidence: false, reuseFrom: ['n_prob_others'] }),
       pq('p_work', 'What happens in their work because of this problem?', {
-        heading: 'What this problem means for {persona}', field: 'persona.work_impact', reuseFrom: ['n_prob_internal'],
+        revision: 2, heading: 'What this problem means for {the_persona}', field: 'persona.work_impact', reuseFrom: ['n_prob_internal'],
         thinking: ["You might think about extra work, missed deadlines, difficult conversations, stress, uncertainty, or loss of confidence. Include only what's true."],
       }),
       pq('p_personal', 'How does dealing with it affect them personally, if at all?', {
-        heading: 'What this problem means for {persona}', field: 'persona.personal_impact', allowNA: true, reuseFrom: ['n_prob_confidence'],
+        revision: 2, heading: 'What this problem means for {the_persona}', field: 'persona.personal_impact', allowNA: true, reuseFrom: ['n_prob_confidence'],
         help: "If you don't know, choose \"I'm not sure yet.\" We won't guess how anyone feels.",
       }),
       pq('p_should', 'What do they believe should work better than it does today?', {
-        heading: 'What this problem means for {persona}', field: 'persona.should_work', allowNA: true, reuseFrom: ['n_prob_philosophical'],
+        revision: 2, heading: 'What this problem means for {the_persona}', field: 'persona.should_work', allowNA: true, reuseFrom: ['n_prob_philosophical'],
       }),
     ],
   },
@@ -390,7 +390,7 @@ const PERSONA_MODULES: SeedModule[] = [
         prompt: 'Which product or service addresses this company problem?',
         help: "Name the product or service and what it does about the problem. Example: \"Records Audit checks every client file and flags what's missing.\" Save the results for the next chapter. If nothing you offer fits yet, say so." },
       { key: 'sl_persona', kind: 'solution_links', input: 'solution_links', allowNotSure: false, perPersona: true, field: 'persona.solution',
-        part: 'Part A: How your product or service helps', heading: 'How you help {persona}',
+        part: 'Part A: How your product or service helps', heading: 'How you help {the_persona}', revision: 2,
         prompt: 'Which product or service helps this persona?',
         help: "One product or service can help several personas in different ways. It's also fine if nothing fits this persona directly." },
       cq('pl_steps', 'What are the main steps from getting started to receiving value?', {
@@ -427,15 +427,15 @@ const PERSONA_MODULES: SeedModule[] = [
       }),
       cq('sc_signal', 'How would the company recognize success?', { field: 'company.success_signals', reuseFrom: ['n_success_signal'] }),
       pq('sp_do', 'Once it is working, what can this persona do that they could not do before?', {
-        heading: 'What success looks like for {persona}', field: 'persona.success', revision: 2,
+        heading: 'What success looks like for {the_persona}', field: 'persona.success', revision: 3,
         help: 'Describe their better day, not the product. What do they stop doing, or finally get to do?',
       }),
       pp('sp_team', 'sp_do', 'What might their manager or team notice?', { perPersona: true, field: 'persona.success_team' }),
       pp('sp_measures', 'sp_do', 'What measures do they already use?', { perPersona: true, field: 'persona.success_measures' }),
       pp('sp_needs', 'sp_do', 'What needs to happen for this outcome to be possible?', { perPersona: true, field: 'persona.success_dependencies' }),
-      pq('sp_know', 'How would they know the solution is helping?', { heading: 'What success looks like for {persona}', field: 'persona.success_signals' }),
+      pq('sp_know', 'How would they know the solution is helping?', { revision: 2, heading: 'What success looks like for {the_persona}', field: 'persona.success_signals' }),
       pq('sp_personal', 'What would success mean for them personally, if relevant?', {
-        heading: 'What success looks like for {persona}', field: 'persona.success_personal', allowNA: true, reuseFrom: ['n_success_person'],
+        revision: 2, heading: 'What success looks like for {the_persona}', field: 'persona.success_personal', allowNA: true, reuseFrom: ['n_success_person'],
       }),
     ],
   },
@@ -444,11 +444,11 @@ const PERSONA_MODULES: SeedModule[] = [
     why: 'Describe the realistic consequences of leaving the problem unresolved. We are not looking for scare tactics.',
     questions: [
       cq('nc_keep', 'If this problem continues, what does the customer company keep dealing with?', { field: 'company.consequence', reuseFrom: ['n_fail_continue'] }),
-      cq('nc_harder', 'What could become harder, more costly, or more risky?', { field: 'company.consequence_risk', reuseFrom: ['n_fail_harder'] }),
+      cq('nc_harder', 'If this problem continues, what could become harder, more costly, or more risky for the customer company?', { field: 'company.consequence_risk', reuseFrom: ['n_fail_harder'], revision: 2 }),
       pp('nc_support', 'nc_harder', 'What supports that expectation?', { field: 'company.consequence_support' }),
       pp('nc_exaggerate', 'nc_harder', 'What would be an exaggeration?', { field: 'company.consequence_limits' }),
-      pq('np_keep', 'If nothing changes, what does this persona keep facing?', { heading: 'What {persona} wants to avoid', field: 'persona.consequence' }),
-      pq('np_prevent', 'What outcome do they most want to prevent?', { heading: 'What {persona} wants to avoid', field: 'persona.prevent', reuseFrom: ['n_fail_prevent'] }),
+      pq('np_keep', 'If nothing changes, what does this persona keep facing?', { heading: 'What {the_persona} wants to avoid', field: 'persona.consequence' }),
+      pq('np_prevent', 'If nothing changes, what outcome do they most want to prevent?', { revision: 2, heading: 'What {the_persona} wants to avoid', field: 'persona.prevent', reuseFrom: ['n_fail_prevent'] }),
       pp('np_support', 'np_prevent', 'What supports that expectation?', { perPersona: true, field: 'persona.consequence_support' }),
       pp('np_exaggerate', 'np_prevent', 'What would be an exaggeration?', { perPersona: true, field: 'persona.consequence_limits' }),
     ],
@@ -471,13 +471,21 @@ export const RETIRED_QUESTIONS = [
   'm11_remain',                   // too abstract to answer well
   'pr_prevents',                  // same as "How does that problem affect the business?"
   'n_result_first', 'n_result_needs', 'n_transform', 'n_transform_not', // covered by "What success looks like"
+  // Intake review, Dec 2026: stop asking the same thing twice.
+  'nc_keep',                      // same as "How does that problem affect the business?" (cc_effect)
+  'np_keep',                      // same as "What happens in their work because of this problem?" (p_work)
+  'np_support', 'np_exaggerate',  // already asked once for the customer company in this chapter
 ];
 
 // Story order: who they are, what is wrong, what it costs to leave it, the fix, the result, then how you compare.
 const ORDER = ['business', 'origin', 'offers', 'customer_company', 'customer_personas', 'problems', 'nothing_changes', 'solution', 'success',
   'alternatives', 'differentiation', 'credibility', 'voice', 'action'];
 
-const withNarrative: SeedModule[] = BASE_MODULES.map((m) => ({ ...m, questions: [...m.questions, ...(NARRATIVE[m.key] ?? [])] }));
+// Narrative questions follow the base questions, except in Alternatives, where "What would they use instead?"
+// has to come first so "those alternatives" has something to refer to.
+const NARRATIVE_FIRST = ['alternatives'];
+const withNarrative: SeedModule[] = BASE_MODULES.map((m) => ({ ...m, questions: NARRATIVE_FIRST.includes(m.key)
+  ? [...(NARRATIVE[m.key] ?? []), ...m.questions] : [...m.questions, ...(NARRATIVE[m.key] ?? [])] }));
 const byKey = new Map([...withNarrative, ...PERSONA_MODULES].map((m) => [m.key, m]));
 
 // Every module the seed knows, active ones in display order first. Retired questions are filtered out of active modules.
@@ -492,9 +500,9 @@ export const DATA_USE_DEFAULT = {
   reviewed: false,
   sections: [
     { heading: 'How this discovery works', body: "This discovery is the first step in working with Rishari. It gathers what we need to understand your company, your customers, and your products or services before we meet, so our time together goes to the decisions that matter.\n\nRishari's strategists lead this work. We read what you share, follow up on anything unclear, and make the strategic recommendations. The tools in this experience help us organize information and make sure nothing important is missed. They support our judgment. They don't replace it." },
-    { heading: 'What we collect', body: "The answers you type, including anything you mark as unsure or want to discuss.\n\nThe products and services, customer companies, and personas you describe.\n\nDocuments you choose to upload. Uploads are optional.\n\nYour name, email address, and sign-in details. If you sign in with Google, Google shares only your name, email address, and profile picture with us.\n\nBasic records of activity, such as when answers were saved or submitted, so we can keep your work safe and know which version you confirmed.\n\nPlease don't include passwords, health information, financial account numbers, or other sensitive personal information." },
+    { heading: 'What we collect', body: "The answers you type, including anything you mark as unsure or want to discuss.\n\nThe products and services, customer companies, and personas you describe.\n\nDocuments you choose to upload. Uploads are optional.\n\nIf you ask us to draft answers from your website, the text of your homepage and a few key pages.\n\nYour name, email address, and sign-in details. If you sign in with Google, Google shares only your name, email address, and profile picture with us.\n\nBasic records of activity, such as when answers were saved or submitted, so we can keep your work safe and know which version you confirmed.\n\nPlease don't include passwords, health information, financial account numbers, or other sensitive personal information." },
     { heading: 'Why we collect it', body: "To understand your business before our conversation.\n\nTo develop positioning and messaging recommendations for you.\n\nTo keep a record of what you confirmed, so the final work is based on what you told us.\n\nTo keep your account and project secure.\n\nWe don't sell your information, and we don't use it for advertising." },
-    { heading: 'How Rishari uses AI-assisted tools', body: "We use AI-assisted tools in a few specific, limited ways.\n\nWhile you answer, a tool may suggest up to two short follow-up questions on a detailed answer. They are optional. You can skip them or say you're not sure.\n\nOn the \"Check that we've understood you\" page, a tool prepares a short summary of each chapter. Anything it inferred is labeled as an interpretation, and you can correct it.\n\nFor our team, tools help point out gaps or contradictions, prepare notes for our call, and draft first versions of working materials.\n\nA Rishari strategist reviews everything these tools produce for strategy work, decides what is accurate and useful, and approves every deliverable. You will not receive strategy that a person at Rishari has not reviewed. We don't use these tools to make decisions about you.\n\nWe use OpenAI's business API, not the consumer ChatGPT app. Under OpenAI's API terms, information sent through the API is not used to train OpenAI's models. OpenAI may keep it for up to 30 days to monitor for abuse, then deletes it, unless the law requires it to keep it longer. We send only what is needed for your project. Uploaded documents are never sent to these tools automatically." },
+    { heading: 'How Rishari uses AI-assisted tools', body: "We use AI-assisted tools in a few specific, limited ways.\n\nWhile you answer, a tool may suggest up to two short follow-up questions on a detailed answer. They are optional. You can skip them or say you're not sure.\n\nIf you ask us to, a tool reads your public website (your homepage and up to six key pages on the same site) and drafts a few starting answers: what your company does, the basics, your products or services, who you serve, and a few lines that show how you sound. Every draft is marked, fills only answers you haven't written yet, and is yours to change or delete.\n\nAt the end of each chapter and on the \"Check that we've understood you\" page, a tool prepares a short summary of what you shared. Anything it inferred is labeled as an interpretation, and you can correct it.\n\nFor our team, tools help point out gaps or contradictions, prepare notes for our call, and draft first versions of working materials.\n\nA Rishari strategist reviews everything these tools produce for strategy work, decides what is accurate and useful, and approves every deliverable. You will not receive strategy that a person at Rishari has not reviewed. We don't use these tools to make decisions about you.\n\nWe use OpenAI's business API, not the consumer ChatGPT app. Under OpenAI's API terms, information sent through the API is not used to train OpenAI's models. OpenAI may keep it for up to 30 days to monitor for abuse, then deletes it, unless the law requires it to keep it longer. We send only what is needed for your project. Uploaded documents are never sent to these tools automatically." },
     { heading: 'Who can see your information', body: "You and the Rishari team members working on your project. Other clients can't see your information, and you can't see theirs. Notes our team writes during review are kept for internal use." },
     { heading: 'Where your information is stored', body: "We use a small number of providers to run this experience. Each one handles information only to deliver its part of the service.\n\nRender hosts the application, its database, and the documents you upload, in the United States. Uploaded documents are stored on a private disk that is encrypted and is not publicly reachable. Files can only be opened through short-lived links that the app creates for signed-in users who have access to your project.\n\nClerk manages sign-in and stores your name, email address, and sign-in records.\n\nGoogle handles sign-in only if you choose \"Continue with Google.\"\n\nOpenAI provides the AI-assisted tools described above.\n\nInformation travels between your browser and our service over an encrypted (HTTPS) connection." },
     { heading: 'How long we keep it and how to delete it', body: "We keep your project information while we are working together, and for 12 months after the engagement ends, so we can answer follow-up questions and pick up where we left off if you come back. After that, we permanently delete your answers, uploaded documents, and review notes.\n\nYou can ask us to delete your information sooner at any time. We will confirm your request and delete it within 30 days. Copies in our hosting provider's automatic backups are removed on their regular schedule, usually within 7 days after that.\n\nWe may keep a short record that a project took place, such as the company name and dates, for our business records." },

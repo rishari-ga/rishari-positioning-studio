@@ -8,6 +8,7 @@ import { renderPrompt, EVIDENCE_OPTIONS, PURCHASE_ROLES, FIT_OPTIONS } from '@sh
 import { priorityPersonas } from '../api';
 import { returnToReview } from './returnToReview';
 import { Hero } from './Hero';
+import { ChapterSummary } from './Followups';
 import type { Persona } from '../api';
 import { useDiscovery } from './ProjectRoutes';
 import { ChapterMap, ProgressStrip, SaveIndicator, stepIndexFor, ClarificationBanner, moduleCounts } from './ModulePage';
@@ -29,6 +30,8 @@ export function ReviewPage() {
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // Chapters the client opened; their summaries load only then.
+  const [opened, setOpened] = useState<string[]>([]);
   // One key per visit to this page, so a retried submit cannot create a duplicate snapshot.
   const idemKey = useMemo(() => crypto.randomUUID(), []);
   useEffect(() => { document.getElementById('hero-h')?.focus(); returnToReview.clear(); }, []);
@@ -64,7 +67,7 @@ export function ReviewPage() {
           const prog = d.progress.find((p) => p.module_id === m.id);
           const c = counts[i];
           return (
-            <details key={m.id} className="rv-chapter">
+            <details key={m.id} className="rv-chapter" onToggle={(e) => { const el = e.currentTarget; if (el.open) setOpened((o) => (o.includes(m.key) ? o : [...o, m.key])); }}>
               <summary>
                 <span className="rv-n" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
                 <span className="rv-title">{m.title}</span>
@@ -73,6 +76,7 @@ export function ReviewPage() {
                 <span className="rv-chev" aria-hidden="true" />
               </summary>
               <div className="rv-body">
+                {opened.includes(m.key) && <ChapterSummary pid={d.project.id} moduleKey={m.key} />}
                 <ModuleAnswers d={d} m={m} linkBase={`/p/${d.project.id}`} />
                 <ModuleControls moduleKey={m.key} marked={prog?.marked_for_discussion ?? false} correction={prog?.client_correction ?? ''} onChange={reload} />
               </div>
@@ -105,7 +109,7 @@ export function ReviewPage() {
   );
 }
 
-function ModuleControls({ moduleKey, marked, correction, onChange }: { moduleKey: string; marked: boolean; correction: string; onChange: () => void }) {
+export function ModuleControls({ moduleKey, marked, correction, onChange }: { moduleKey: string; marked: boolean; correction: string; onChange: () => void }) {
   const { d } = useDiscovery();
   const [text, setText] = useState(correction);
   const [status, setStatus] = useState<SaveStatus>('idle');
@@ -168,7 +172,7 @@ export function ModuleAnswers({ d, m, linkBase }: { d: Discovery; m: Module; lin
       return (
         <div className="answer-block" key={key}>
           <p className="q">{q.prompt}</p>
-          {d.offers.length ? <ul className="squares">{d.offers.map((o) => <li key={o.id}>{o.name}{o.availability ? ` (${o.availability})` : ''}</li>)}</ul> : <p className="muted">No products or services listed.</p>}
+          {d.offers.length ? <ul className="squares">{d.offers.map((o) => <li key={o.id}>{o.name}{o.availability ? ` (${o.availability})` : ''}{o.source === 'website' && <span className="tag">Drafted from website</span>}</li>)}</ul> : <p className="muted">No products or services listed.</p>}
         </div>
       );
     }
@@ -215,7 +219,7 @@ export function ModuleAnswers({ d, m, linkBase }: { d: Discovery; m: Module; lin
         <p className="q">{renderPrompt(q, offer, persona)}
           {a && STATUS_LABEL[a.status] && <span className="tag warn">{STATUS_LABEL[a.status]}</span>}
           {a?.evidence_status && <span className="tag">{evidenceLabel(a.evidence_status)}</span>}
-          {a?.reused_from_key && <span className="tag">From an earlier answer</span>}
+          {a?.reused_from_key && <span className="tag">{a.reused_from_key === 'website' ? 'Drafted from website' : 'From an earlier answer'}</span>}
         </p>
         {text ? <p className="a">{text}</p> : a?.status === 'not_applicable' ? null : <p className="muted">Not answered.</p>}
         {at && <Link className="small" to={`${linkBase}/m/${at.moduleKey}/${at.index}`} onClick={() => returnToReview.start(d.project.id)}>Change this answer</Link>}

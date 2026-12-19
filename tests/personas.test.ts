@@ -10,7 +10,7 @@ import { migrate } from '../server/db/migrate.js';
 import { seedContent } from '../server/seed/seed.js';
 import { createApp } from '../server/app.js';
 import { ACK } from '../shared/content.js';
-import { renderPrompt, TERMS } from '../shared/narrative.js';
+import { renderPrompt, TERMS, fill } from '../shared/narrative.js';
 import { MODULES } from '../server/seed/questions.js';
 import { approvedSourceForGeneration } from '../server/services/narrative.js';
 
@@ -191,8 +191,10 @@ describe('personas and connected plans', () => {
     const c = await as(CLIENT);
     await put(c, 'sc_company', { value: 'The firm finishes year-end work without overtime.', status: 'answered', evidenceStatus: 'founder_belief' }).expect(200);
     await put(c, 'sp_do', { value: 'Start client work on day one instead of waiting for files.', status: 'answered', evidenceStatus: 'customer_reported' }, { personaId: ops }).expect(200);
-    await put(c, 'nc_keep', { value: 'Deadlines keep slipping each spring.', status: 'answered', evidenceStatus: 'observed' }).expect(200);
-    await put(c, 'np_keep', { value: 'Weeks of follow-up emails.', status: 'answered' }, { personaId: ops }).expect(200);
+    // The separate "what will they keep dealing with" questions were retired as repeats; consequences now come from the problem answers.
+    await put(c, 'nc_keep', { value: 'x', status: 'answered' }).expect(404);
+    await put(c, 'cc_effect', { value: 'Deadlines keep slipping each spring.', status: 'answered', evidenceStatus: 'observed' }).expect(200);
+    await put(c, 'p_work', { value: 'Weeks of follow-up emails.', status: 'answered' }, { personaId: ops }).expect(200);
     const s = await connections(c);
     const company = s.find((x) => x.scope === 'company')!, opsS = s.find((x) => x.personaId === ops)!;
     expect(company.success[0]).toMatchObject({ value: 'The firm finishes year-end work without overtime.', evidence: "It's my belief" });
@@ -241,7 +243,8 @@ describe('personas and connected plans', () => {
     await put(c, 'sp_personal', { value: null, status: 'not_applicable' }, { personaId: finance }).expect(200);
     const fin = (await connections(c)).find((x) => x.personaId === finance)!;
     expect(fin.success.find((x) => x.label === 'What it means for them personally')!.value).toBe('Not applicable');
-    expect(fin.missing).toEqual(expect.arrayContaining(['Success', 'Consequences if nothing changes']));
+    expect(fin.missing).toEqual(expect.arrayContaining(['Success']));
+    expect(fin.consequences[0].value).toBe('Approvals stall.'); // drawn from how the problem affects their work, never invented
     expect(fin.plan[0].value).toBeNull();
     await submit(c);
     const admin = await as(ADMIN);
@@ -314,7 +317,7 @@ describe('personas and connected plans', () => {
     expect(renderPrompt(alt, d.focusOffers.find((o: { id: string }) => o.id === audit))).toBe('If a customer did not choose Records Audit, what would they use or do instead to solve this particular problem?');
     expect(renderPrompt(alt, d.focusOffers.find((o: { id: string }) => o.id === portal))).toBe('How are intended customers handling this problem today, before Client Portal is available?');
     const heading = qs.find((q: { key: string }) => q.key === 'sp_do').heading_template;
-    expect(heading.replace('{persona}', 'Operations manager')).toBe('What success looks like for Operations manager');
+    expect(fill(heading, null, { role_title: 'Operations manager' })).toBe('What success looks like for the operations manager');
   });
 
   it('keeps connection tools away from other clients and non-admins', async () => {

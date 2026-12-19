@@ -16,6 +16,7 @@ import * as intake from './services/intake.js';
 import * as files from './services/attachments.js';
 import * as admin from './services/admin.js';
 import * as narrative from './services/narrative.js';
+import * as website from './services/website.js';
 import * as agenda from './services/agenda.js';
 import { pool } from './db/pool.js';
 
@@ -251,6 +252,10 @@ export function createApp() {
   }));
   pr.put('/summaries/:moduleKey/correction', h(async (req, res) => {
     res.json(await ai.correctSummary(requireUser(req), req.params.pid, req.params.moduleKey, ai.summaryCorrection.parse(req.body).correction));
+  }));
+  // Drafts a few answers from the client's own website, at their request.
+  pr.post('/website-prefill', rateLimit(4, 60_000), h(async (req, res) => {
+    res.json(await website.draftFromWebsite(requireUser(req), req.params.pid));
   }));
 
   // ---- Admin routes ----------------------------------------------------------

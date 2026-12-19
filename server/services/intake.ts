@@ -4,7 +4,7 @@ import { pool, tx } from '../db/pool.js';
 import type { Db } from '../db/pool.js';
 import type { CurrentUser } from '../auth/identity.js';
 import { HttpError, notFound } from '../http.js';
-import { ACK, EVIDENCE_LABELS } from '../../shared/content.js';
+import { ACK, EVIDENCE_LABELS, WEBSITE_SOURCE, WEBSITE_DRAFT_KEYS } from '../../shared/content.js';
 import { audit } from './audit.js';
 import { renderPrompt } from '../../shared/narrative.js';
 import type { FocusOffer } from '../../shared/narrative.js';
@@ -57,7 +57,7 @@ export async function getDiscoveryState(projectId: string, userId: string | null
   const [modules, answers, offers, progress, ack, project, snapshots, attachments, stakeholders, clarifications, focus] = await Promise.all([
     loadQuestionnaire(),
     pool.query('SELECT question_id, offer_id, persona_id, value, status, context_note, evidence_status, reused_from_key, revision, updated_at FROM answers WHERE project_id=$1', [projectId]),
-    pool.query(`SELECT id, name, description, intended_customer, availability, pricing_approach, delivery_model, priority, sort_order, updated_at
+    pool.query(`SELECT id, name, description, intended_customer, availability, pricing_approach, delivery_model, priority, sort_order, source, updated_at
                 FROM offers WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at`, [projectId]),
     pool.query('SELECT module_id, marked_for_discussion, client_correction FROM module_progress WHERE project_id=$1', [projectId]),
     userId ? pool.query('SELECT ack_version, created_at FROM acknowledgments WHERE project_id=$1 AND user_id=$2 AND ack_version=$3', [projectId, userId, ACK.version]) : Promise.resolve({ rows: [] }),
@@ -69,8 +69,8 @@ export async function getDiscoveryState(projectId: string, userId: string | null
     pool.query(`SELECT id, question_key, offer_id, persona_id, note, status, created_at FROM clarification_requests WHERE project_id=$1 AND status='open' ORDER BY created_at`, [projectId]),
     focusOffers(projectId),
   ]);
-  const [groups, personas, links, reviews, earlier] = await Promise.all([
-    pool.query('SELECT id, name, description, is_priority, sort_order FROM customer_groups WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at', [projectId]),
+  const [groups, personas, links, reviews, earlier, prefill] = await Promise.all([
+    pool.query('SELECT id, name, description, is_priority, sort_order, source FROM customer_groups WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at', [projectId]),
     pool.query(`SELECT id, customer_group_id, role_title, responsibility, purchase_roles, goal, problem, is_priority, evidence_status, needs_confirmation, sort_order
                 FROM personas WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at`, [projectId]),
     pool.query(`SELECT l.id, l.persona_id, l.offer_id, l.fit, l.capability, l.how_it_helps, l.benefit, l.out_of_scope, l.evidence_status, l.sort_order
@@ -78,6 +78,7 @@ export async function getDiscoveryState(projectId: string, userId: string | null
                 WHERE l.project_id=$1 AND l.deleted_at IS NULL AND (l.persona_id IS NULL OR p.deleted_at IS NULL) ORDER BY l.sort_order, l.created_at`, [projectId]),
     pool.query('SELECT persona_id, marked_for_discussion, correction FROM connection_reviews WHERE project_id=$1', [projectId]),
     earlierAnswers(projectId),
+    pool.query('SELECT url, status, applied_at, drafted, pages, message FROM website_prefills WHERE project_id=$1', [projectId]),
   ]);
   return {
     project: project.rows[0],
@@ -97,6 +98,7 @@ export async function getDiscoveryState(projectId: string, userId: string | null
     links: links.rows,
     connectionReviews: reviews.rows,
     earlierAnswers: earlier,
+    prefill: prefill.rows[0] ?? null,
   };
 }
 
@@ -194,7 +196,9 @@ export async function saveAnswer(user: CurrentUser, projectId: string, questionK
     if (input.status === 'not_sure' && !q.allow_not_sure) throw new HttpError(400, 'not_sure_unavailable', 'Please answer this one directly.');
     if (input.status === 'not_applicable' && !q.allow_not_applicable) throw new HttpError(400, 'na_unavailable', 'This question needs an answer or "I\'m not sure yet."');
     if (input.evidenceStatus && !q.asks_evidence) throw new HttpError(400, 'evidence_unavailable', 'This question does not take an evidence label.');
-    if (input.reusedFromKey && !(q.reuse_from as string[]).includes(input.reusedFromKey)) throw new HttpError(400, 'invalid_reuse', 'That earlier answer is not linked to this question.');
+    // "website" marks an answer that started as a draft from the client's website (see website.ts).
+    const websiteDraft = input.reusedFromKey === WEBSITE_SOURCE && (WEBSITE_DRAFT_KEYS as readonly string[]).includes(questionKey);
+    if (input.reusedFromKey && !websiteDraft && !(q.reuse_from as string[]).includes(input.reusedFromKey)) throw new HttpError(400, 'invalid_reuse', 'That earlier answer is not linked to this question.');
     const value = input.status === 'not_applicable' ? null : validateValue(q.input_type === 'persona_fields' ? 'long_text' : q.input_type, q.options, input.value);
 
     const existing = (await c.query(
@@ -248,7 +252,7 @@ export async function upsertOffer(user: CurrentUser, projectId: string, offerId:
   const vals = [input.name, input.description ?? null, input.intendedCustomer ?? null, input.availability ?? null, input.pricingApproach ?? null, input.deliveryModel ?? null, input.priority ?? null];
   if (offerId) {
     const r = await pool.query(
-      `UPDATE offers SET name=$3, description=$4, intended_customer=$5, availability=$6, pricing_approach=$7, delivery_model=$8, priority=$9, updated_at=now()
+      `UPDATE offers SET name=$3, description=$4, intended_customer=$5, availability=$6, pricing_approach=$7, delivery_model=$8, priority=$9, source=NULL, updated_at=now()
        WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING id`, [offerId, projectId, ...vals]);
     if (!r.rows[0]) throw notFound();
     return r.rows[0];
@@ -319,7 +323,7 @@ export async function upsertGroup(user: CurrentUser, projectId: string, id: stri
     const makePriority = input.isPriority === true || (!id && n === 0);
     if (makePriority) await c.query('UPDATE customer_groups SET is_priority=false WHERE project_id=$1 AND is_priority', [projectId]);
     if (id) {
-      const r = await c.query(`UPDATE customer_groups SET name=$3, description=$4, is_priority=CASE WHEN $5 THEN true ELSE is_priority END, updated_at=now()
+      const r = await c.query(`UPDATE customer_groups SET name=$3, description=$4, is_priority=CASE WHEN $5 THEN true ELSE is_priority END, source=NULL, updated_at=now()
                                WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING id`, [id, projectId, input.name, input.description ?? null, makePriority]);
       if (!r.rows[0]) throw notFound();
       return r.rows[0];

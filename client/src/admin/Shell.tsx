@@ -31,10 +31,9 @@ export function Icon({ name }: { name: string }) {
 
 // Project views, grouped in the order the work happens.
 export const PROJECT_NAV: [string, [string, string, string][]][] = [
-  ['Discovery', [['', 'Overview', 'grid'], ['answers', 'Answers', 'list'], ['connections', 'Connections', 'link'], ['narrative', 'Coverage', 'target']]],
-  ['Review', [['flags', 'Flags', 'flag'], ['notes', 'Notes', 'note'], ['briefing', 'Briefing', 'brief']]],
-  ['Strategy', [['approval', 'Source approval', 'check'], ['strategy', 'Strategy', 'spark']]],
-  ['Setup', [['offers', 'Offers and scope', 'tag'], ['activity', 'Activity', 'clock']]],
+  ['Discovery', [['', 'Overview', 'grid'], ['offers', 'Offers and scope', 'tag'], ['answers', 'Answers', 'list'], ['connections', 'Connections', 'link']]],
+  ['Review', [['narrative', 'Coverage', 'target'], ['flags', 'Flags', 'flag'], ['notes', 'Notes', 'note'], ['briefing', 'Call briefing', 'brief']]],
+  ['Strategy', [['approval', 'Source approval', 'check'], ['strategy', 'Strategy', 'spark'], ['activity', 'Activity log', 'clock']]],
 ];
 const WORKSPACE: [string, string, string][] = [['/admin', 'Projects', 'projects'], ['/admin/data-use', 'Data-use page', 'shield'], ['/admin/guidance', 'Guidance library', 'book']];
 const two = (n: number) => String(n).padStart(2, '0');
@@ -54,6 +53,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
       .then((o) => setProject({ id: pid, label: o.project.company_name || o.project.name })).catch(() => setProject(null));
   }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setOpen(false); }, [loc.pathname]);
+  // Keep the current page visible in the side menu on short screens.
+  useEffect(() => { document.querySelector('.rail-nav a.active')?.scrollIntoView({ block: 'nearest' }); }, [loc.pathname, project]);
   useEffect(() => {
     if (!open) return;
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
@@ -78,12 +79,19 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <span className="rail-sub">Positioning studio</span>
       </Link>
       <nav className="rail-nav" aria-label="Workspace">
-        <p className="rail-label">Workspace</p>
-        {WORKSPACE.map(([to, label, icon]) => (
-          <NavLink key={to} to={to} end className={({ isActive }) => (isActive || (to === '/admin' && !!pid) ? 'active' : '')}>
-            <Icon name={icon} /><span>{label}</span><span className="rail-num">{two(++n)}</span>
-          </NavLink>
-        ))}
+        {/* Inside a project, the workspace shrinks to one link so every project page fits on a laptop screen. */}
+        {pid ? (
+          <Link to="/admin" className="rail-back"><Icon name="projects" /><span>All projects</span></Link>
+        ) : (
+          <>
+            <p className="rail-label">Workspace</p>
+            {WORKSPACE.map(([to, label, icon]) => (
+              <NavLink key={to} to={to} end className={({ isActive }) => (isActive ? 'active' : '')}>
+                <Icon name={icon} /><span>{label}</span><span className="rail-num">{two(++n)}</span>
+              </NavLink>
+            ))}
+          </>
+        )}
         {pid && (
           <>
             <div className="rail-rule" />

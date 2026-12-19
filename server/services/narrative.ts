@@ -8,6 +8,7 @@ import { HttpError, notFound } from '../http.js';
 import { audit } from './audit.js';
 import { requireAdmin } from './permissions.js';
 import { buildIntakeContent } from './intake.js';
+import { addAgendaItem, removeAgendaBySource, withdrawRequests, listAgenda, listClientRequests, coverageKey, openItems } from './agenda.js';
 
 import { NARRATIVE_SECTIONS, COVERAGE, fieldCoverage, runChecks, buildConnections, buildSourceBrief, priorityPersonas } from '../../shared/narrative.js';
 import type { Content, Coverage } from '../../shared/narrative.js';
@@ -61,9 +62,62 @@ export async function setCoverageOverride(admin: CurrentUser, projectId: string,
   }
 }
 
+// Everything the Coverage screen needs: each field with what the reviewer decided about it.
+export async function coverageView(admin: CurrentUser, projectId: string) {
+  requireAdmin(admin);
+  const [coverage, agenda, requests] = await Promise.all([coverageReport(projectId), listAgenda(projectId), listClientRequests(projectId)]);
+  const onAgenda = new Set(agenda.filter((a) => a.source_type === 'coverage' && a.status === 'open').map((a) => a.source_key));
+  const openReq = requests.filter((r) => r.status === 'open');
+  return {
+    coverage: coverage.map((sec) => ({ ...sec, scopes: sec.scopes.map((sc) => ({ ...sc, fields: sc.fields.map((f) => {
+      const key = coverageKey(f.key, sc.offer?.id, sc.persona?.id);
+      const requested = openReq.some((r) => r.source_key === key || (f.questionKey && r.question_key === f.questionKey && (r.offer_id ?? null) === (sc.offer?.id ?? null) && (r.persona_id ?? null) === (sc.persona?.id ?? null)));
+      const decision = onAgenda.has(key) ? 'agenda' : requested ? 'ask' : f.overridden ? ({ hypothesis: 'assumption', not_applicable: 'not_needed', captured: 'covered' } as Record<string, string>)[f.status] ?? 'set' : null;
+      return { ...f, itemKey: key, decision };
+    }) })) })),
+    clarifications: requests,
+  };
+}
+
+export const coverageActionInput = z.object({
+  fieldKey: z.string().max(100), offerId: z.string().uuid().nullable().optional(), personaId: z.string().uuid().nullable().optional(),
+  action: z.enum(['agenda', 'ask', 'assumption', 'not_needed', 'covered', 'undo']),
+});
+export async function coverageAction(admin: CurrentUser, projectId: string, input: z.infer<typeof coverageActionInput>) {
+  requireAdmin(admin);
+  const report = await coverageReport(projectId);
+  let found: { label: string; reason: string; questionKey: string | null; prompt: string | null; scopeName: string | null } | null = null;
+  for (const sec of report) for (const sc of sec.scopes) {
+    if ((sc.offer?.id ?? null) !== (input.offerId ?? null) || (sc.persona?.id ?? null) !== (input.personaId ?? null)) continue;
+    const f = sc.fields.find((x) => x.key === input.fieldKey);
+    if (f) found = { label: f.label, reason: f.reason, questionKey: f.questionKey, prompt: f.prompt, scopeName: sc.persona?.name ?? sc.offer?.name ?? null };
+  }
+  if (!found) throw new HttpError(400, 'unknown_field', 'Unknown coverage item.');
+  const key = coverageKey(input.fieldKey, input.offerId, input.personaId);
+  return tx(async (db) => {
+    // Each choice replaces the previous one, so an item is only ever in one place.
+    await removeAgendaBySource(projectId, 'coverage', key, db);
+    await withdrawRequests(projectId, { sourceKey: key }, db);
+    await db.query('DELETE FROM coverage_overrides WHERE project_id=$1 AND field_key=$2 AND offer_id IS NOT DISTINCT FROM $3 AND persona_id IS NOT DISTINCT FROM $4',
+      [projectId, input.fieldKey, input.offerId ?? null, input.personaId ?? null]);
+    const override = (status: string) => db.query('INSERT INTO coverage_overrides(project_id, offer_id, persona_id, field_key, status, set_by) VALUES ($1,$2,$3,$4,$5,$6)',
+      [projectId, input.offerId ?? null, input.personaId ?? null, input.fieldKey, status, admin.id]);
+    if (input.action === 'agenda') {
+      await addAgendaItem(admin, projectId, { sourceType: 'coverage', sourceKey: key, title: found!.scopeName ? `${found!.label} (${found!.scopeName})` : found!.label, detail: found!.reason, clientQuestion: found!.prompt }, db);
+    } else if (input.action === 'ask') {
+      if (!found!.questionKey) throw new HttpError(400, 'no_question', 'There is no single question to send for this item. Discuss it on the call instead.');
+      await requestClarification(admin, projectId, { questionKey: found!.questionKey, offerId: input.offerId ?? null, personaId: input.personaId ?? null }, null, db, key);
+    } else if (input.action === 'assumption') await override('hypothesis');
+    else if (input.action === 'not_needed') await override('not_applicable');
+    else if (input.action === 'covered') await override('captured');
+    await audit({ projectId, actorId: admin.id, action: 'coverage.action', targetType: 'coverage', targetId: input.fieldKey, detail: { action: input.action } }, db);
+    return { ok: true };
+  });
+}
+
 // Requests only the specific missing detail. Nothing is sent: the client sees it next time they open discovery.
 export const clarificationInput = z.object({ questionKey: z.string().max(100), offerId: z.string().uuid().nullable().optional(), personaId: z.string().uuid().nullable().optional(), note: z.string().max(2000).nullable().optional() });
-export async function requestClarification(admin: CurrentUser, projectId: string, input: z.infer<typeof clarificationInput>, flagId: string | null = null, db: Db = pool) {
+export async function requestClarification(admin: CurrentUser, projectId: string, input: z.infer<typeof clarificationInput>, flagId: string | null = null, db: Db = pool, sourceKey: string | null = null) {
   requireAdmin(admin);
   const q = (await db.query('SELECT 1 FROM questions q JOIN question_modules m ON m.id=q.module_id WHERE q.key=$1 AND q.active AND m.active', [input.questionKey])).rows[0];
   if (!q) throw new HttpError(400, 'unknown_question', 'Unknown question.');
@@ -71,8 +125,8 @@ export async function requestClarification(admin: CurrentUser, projectId: string
     [projectId, input.questionKey, input.offerId ?? null, input.personaId ?? null])).rows[0];
   if (open) return open;
   const r = (await db.query(
-    `INSERT INTO clarification_requests(project_id, question_key, offer_id, persona_id, note, flag_id, requested_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-    [projectId, input.questionKey, input.offerId ?? null, input.personaId ?? null, input.note ?? null, flagId, admin.id])).rows[0];
+    `INSERT INTO clarification_requests(project_id, question_key, offer_id, persona_id, note, flag_id, source_key, requested_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [projectId, input.questionKey, input.offerId ?? null, input.personaId ?? null, input.note ?? null, flagId, sourceKey, admin.id])).rows[0];
   await audit({ projectId, actorId: admin.id, action: 'clarification.requested', targetType: 'question', targetId: input.questionKey }, db);
   return r;
 }
@@ -115,19 +169,25 @@ export async function listFlags(admin: CurrentUser, projectId: string) {
 }
 
 export const flagDecisionInput = z.object({
-  decision: z.enum(['accepted', 'dismissed', 'agenda', 'clarification_requested', 'assumption', 'resolved']),
+  decision: z.enum(['accepted', 'dismissed', 'agenda', 'clarification_requested', 'assumption', 'resolved']).nullable(),
   reviewerNote: z.string().max(4000).nullable().optional(),
 });
+// Each decision replaces the last one: a flag is on the agenda, with the client, an assumption, or set aside. Never two at once.
 export async function decideFlag(admin: CurrentUser, projectId: string, flagId: string, input: z.infer<typeof flagDecisionInput>) {
   requireAdmin(admin);
   return tx(async (db) => {
-    const f = (await db.query('UPDATE flags SET decision=$3, reviewer_note=$4, decided_by=$5, decided_at=now() WHERE id=$1 AND project_id=$2 RETURNING *',
-      [flagId, projectId, input.decision, input.reviewerNote ?? null, admin.id])).rows[0];
-    if (!f) throw notFound();
-    if (input.decision === 'clarification_requested') {
-      const ref = (f.source_refs as { questionKey: string; offerId: string | null; personaId?: string | null }[]).find((r) => r.questionKey);
-      if (!ref) throw new HttpError(400, 'no_question', 'This flag has no linked question to ask about. Add it to the agenda instead.');
-      await requestClarification(admin, projectId, { questionKey: ref.questionKey, offerId: ref.offerId, personaId: ref.personaId ?? null, note: f.client_question }, f.id, db);
+    const before = (await db.query('SELECT * FROM flags WHERE id=$1 AND project_id=$2 FOR UPDATE', [flagId, projectId])).rows[0];
+    if (!before) throw notFound();
+    const ref = (before.source_refs as { questionKey: string; offerId: string | null; personaId?: string | null }[]).find((r) => r.questionKey);
+    if (input.decision === 'clarification_requested' && !ref) throw new HttpError(400, 'no_question', 'This flag has no single question to send. Discuss it on the call instead.');
+    const f = (await db.query('UPDATE flags SET decision=$3, reviewer_note=COALESCE($4, reviewer_note), decided_by=$5, decided_at=CASE WHEN $3::text IS NULL THEN NULL ELSE now() END WHERE id=$1 AND project_id=$2 RETURNING *',
+      [flagId, projectId, input.decision, input.reviewerNote ?? null, input.decision ? admin.id : null])).rows[0];
+    if (input.decision !== 'agenda') await removeAgendaBySource(projectId, 'flag', f.id, db);
+    if (input.decision !== 'clarification_requested') await withdrawRequests(projectId, { flagId: f.id }, db);
+    if (input.decision === 'agenda') {
+      await addAgendaItem(admin, projectId, { sourceType: 'flag', sourceKey: f.id, title: f.issue, detail: f.noticed, clientQuestion: f.client_question }, db);
+    } else if (input.decision === 'clarification_requested') {
+      await requestClarification(admin, projectId, { questionKey: ref!.questionKey, offerId: ref!.offerId, personaId: ref!.personaId ?? null, note: f.client_question }, f.id, db);
     }
     await audit({ projectId, actorId: admin.id, action: 'flag.decided', targetType: 'flag', targetId: flagId, detail: { decision: input.decision } }, db);
     return f;
@@ -183,7 +243,7 @@ export async function getSourceApproval(admin: CurrentUser, projectId: string) {
   const approvals = (await pool.query(
     `SELECT a.id, a.target_version, a.scope, a.accepted_assumptions, a.stale, a.created_at, u.email AS actor_email FROM approvals a JOIN users u ON u.id=a.actor_id
      WHERE a.project_id=$1 AND a.approval_type='admin_source' ORDER BY a.created_at DESC`, [projectId])).rows;
-  return { basis, approvals };
+  return { basis, approvals, open: await openItems(projectId) };
 }
 
 export const approveSourceInput = z.object({ snapshotVersion: z.number().int().positive(), acceptedAssumptions: z.array(z.string().max(200)).max(500), note: z.string().max(4000).nullable().optional() });

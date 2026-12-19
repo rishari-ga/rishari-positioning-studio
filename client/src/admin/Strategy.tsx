@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
+import { AgendaPanel } from './Review';
 
 // ---------------------------------------------------------------- shared
 
@@ -73,7 +74,7 @@ type Briefing = {
   businessSnapshot: string; offers: { name: string; note: string }[]; audience: string; usefulLanguage: { quote: string; questionKey: string }[];
   evidence: string; limitations: string; contradictions: string[]; openDecisions: string[]; priorities: { title: string; why: string; questionKeys: string[] }[];
 };
-type BriefingRow = { id: string; content: Briefing; created_at: string; updated_at: string; edited_by: string | null; source_version: number; latest_version: number };
+type BriefingRow = { id: string; content: Briefing; created_at: string; updated_at: string; edited_by: string | null; source_version: number; latest_version: number; changed_since?: boolean };
 
 export function BriefingTab() {
   const { pid } = useParams();
@@ -100,14 +101,22 @@ export function BriefingTab() {
   );
   return (
     <>
-      <p className="muted small">An internal briefing for your call. The client never sees it. It's prepared by an AI-assisted tool from the latest submitted answers, open flags, and your notes. Edit anything, and reorder the priorities.</p>
-      <p><button disabled={!!busy} onClick={() => { setMsg(''); run('Preparing the briefing (under a minute)...', () => api(`/api/admin/projects/${pid}/briefing`, { method: 'POST' }).then(load), 'Briefing ready.'); }}>{b ? 'Prepare a fresh briefing' : 'Prepare briefing'}</button></p>
-      <Status busy={busy} msg={msg} />
-      {!b || !draft ? <p className="muted">No briefing yet.</p> : (
+      <p className="muted small">Everything for your call in one place. The client never sees this page.</p>
+      <AgendaPanel pid={pid!} onChange={load} />
+      <section className="card">
+        <h2 style={{ marginTop: 0 }}>AI briefing</h2>
+        <p className="small muted">A summary prepared by AI from the latest submitted answers, your flags, your notes, and the agenda above. It's a snapshot, so prepare a fresh one after you make changes. Edit anything.</p>
+        {b?.changed_since && <p className="notice small" role="status">Flags, notes, or the agenda changed after this briefing was prepared. Your agenda above is current. Prepare a fresh briefing to update the summary.</p>}
+        <p style={{ marginBottom: 0 }}><button disabled={!!busy} onClick={() => { setMsg(''); run('Preparing the briefing (under a minute)...', () => api(`/api/admin/projects/${pid}/briefing`, { method: 'POST' }).then(load), 'Briefing ready.'); }}>{b ? 'Prepare a fresh briefing' : 'Prepare briefing'}</button></p>
+        <Status busy={busy} msg={msg} />
+        {(!b || !draft) && <p className="muted" style={{ margin: '0.75rem 0 0' }}>No AI briefing yet.</p>}
+      </section>
+      {b && draft && (
         <>
-          <p className="small muted">From submitted version v{b.source_version}{b.latest_version > b.source_version ? <strong> · The client has submitted a newer version (v{b.latest_version}). Prepare a fresh briefing.</strong> : null}{b.edited_by ? ' · Edited by Rishari' : ''}</p>
+          <p className="small muted">Prepared {new Date(b.created_at).toLocaleString()} from submitted version v{b.source_version}{b.latest_version > b.source_version ? <strong> · The client has submitted a newer version (v{b.latest_version}). Prepare a fresh briefing.</strong> : null}{b.edited_by ? ' · Edited by Rishari' : ''}</p>
           <section className="card">
-            <h2>Priority discussion items</h2>
+            <h2>Other topics the AI suggests</h2>
+            <p className="small muted">Topics the AI thinks are worth raising, beyond your agenda.</p>
             <ol>{draft.priorities.map((p, i) => (
               <li key={i} style={{ marginBottom: '0.75rem' }}>
                 <input type="text" aria-label={`Priority ${i + 1} title`} value={p.title} onChange={(e) => { const x = [...draft.priorities]; x[i] = { ...p, title: e.target.value }; setDraft({ ...draft, priorities: x }); }} onBlur={() => save(draft)} />
@@ -120,7 +129,7 @@ export function BriefingTab() {
             ))}</ol>
           </section>
           <section className="card">
-            <h2>Briefing</h2>
+            <h2>Background for the call</h2>
             {text('businessSnapshot', 'Business snapshot')}
             <p style={{ fontWeight: 600, marginBottom: '0.3rem' }}>In-scope offers</p>
             <ul className="squares">{draft.offers.map((o, i) => <li key={i}><strong>{o.name}:</strong> {o.note}</li>)}</ul>
@@ -148,7 +157,7 @@ type Option = {
 type OptionRow = { id: string; content: Option; edited_content: Option | null; chosen: boolean; batch: number; source_version: number };
 type Section = { id: string; key: string; content: { title: string; body: string; claims: { text: string; evidenceStatus: string; sourceRefs: string[] }[] }; locked: boolean; model: string | null; review: { severity: string; comment: string }[]; edited: boolean };
 type StrategyState = {
-  sourceApproved: { version: number } | null; options: OptionRow[]; directionCurrent: boolean;
+  sourceApproved: { version: number } | null; options: OptionRow[]; directionCurrent: boolean; carried?: { open: string[]; assumptions: string[] };
   direction: { option_id: string; stale: boolean; created_at: string; actor_email: string } | null;
   version: { id: string; version: number; status: string; created_at: string; source_version: number } | null; sections: Section[]; versions: { version: number; created_at: string }[];
 };
@@ -169,18 +178,27 @@ export function StrategyTab() {
   const chosen = st.options.find((o) => o.id === st.direction?.option_id);
   return (
     <>
-      <p className="muted small">Strategy follows four steps: approved source, positioning options, your chosen direction, then the framework draft. Every generation is a button you press. Nothing is shared with the client from here.</p>
-      <ol className="steps small">
-        <li className={st.sourceApproved ? 'done' : ''}>Source approved {st.sourceApproved ? `(v${st.sourceApproved.version})` : <>: <Link to={`/admin/p/${pid}/approval`}>approve it first</Link></>}</li>
-        <li className={current.length ? 'done' : ''}>Positioning options</li>
-        <li className={st.directionCurrent ? 'done' : ''}>Direction approved{st.direction?.stale || (st.direction && !st.directionCurrent) ? ' (out of date)' : ''}</li>
-        <li className={st.version ? 'done' : ''}>Framework drafted{st.version ? ` (v${st.version.version})` : ''}</li>
+      <p className="muted small">Four steps, in order. Each AI step runs only when you press its button, and nothing here is shared with the client.</p>
+      <ol className="step-track">
+        <li className={st.sourceApproved ? 'done' : 'current'}><span className="step-name">Approve the source</span><span className="step-state">{st.sourceApproved ? `Done (v${st.sourceApproved.version})` : <Link to={`/admin/p/${pid}/approval`}>Go to Source approval</Link>}</span></li>
+        <li className={current.length ? 'done' : st.sourceApproved ? 'current' : ''}><span className="step-name">Develop options</span><span className="step-state">{current.length ? `${current.length} options` : st.sourceApproved ? 'Ready' : 'Waiting on step 1'}</span></li>
+        <li className={st.directionCurrent ? 'done' : current.length ? 'current' : ''}><span className="step-name">Choose a direction</span><span className="step-state">{st.directionCurrent ? 'Done' : st.direction ? 'Out of date. Choose again.' : current.length ? 'Pick one option below' : 'Waiting on step 2'}</span></li>
+        <li className={st.version ? 'done' : st.directionCurrent ? 'current' : ''}><span className="step-name">Draft the framework</span><span className="step-state">{st.version ? `Version ${st.version.version}` : st.directionCurrent ? 'Ready' : 'Waiting on step 3'}</span></li>
       </ol>
+      {st.carried && (st.carried.open.length > 0 || st.carried.assumptions.length > 0) && (
+        <details className="card">
+          <summary><strong>Carried into strategy</strong> <span className="small muted">({st.carried.open.length} still open, {st.carried.assumptions.length} assumptions)</span></summary>
+          <p className="small muted" style={{ marginTop: '0.75rem' }}>The AI sees these with the approved source. Open items are marked as unresolved so a draft never treats them as answered.</p>
+          {st.carried.open.length > 0 && <><p className="small" style={{ fontWeight: 600, marginBottom: '0.3rem' }}>Still open</p><ul className="squares small">{st.carried.open.map((o, i) => <li key={i}>{o}</li>)}</ul></>}
+          {st.carried.assumptions.length > 0 && <><p className="small" style={{ fontWeight: 600, marginBottom: '0.3rem' }}>Assumptions accepted at source approval</p><ul className="squares small">{st.carried.assumptions.map((o, i) => <li key={i}>{o}</li>)}</ul></>}
+        </details>
+      )}
       <Status busy={busy} msg={msg} />
 
       <section className="card">
         <h2>1. Positioning options</h2>
         <p className="small muted">Two or three distinct directions, drafted from the approved source only.</p>
+        {!st.sourceApproved && <p className="small locked-why">Locked until you approve the source. <Link to={`/admin/p/${pid}/approval`}>Go to Source approval</Link></p>}
         <button disabled={!st.sourceApproved || !!busy} onClick={() => run('Developing options (about 2 minutes)...', () => api(`/api/admin/projects/${pid}/strategy/options`, { method: 'POST' }).then(load), 'Options ready.')}>{current.length ? 'Develop new options' : 'Develop options'}</button>
         {current[0]?.content.unresolvedDecisions?.length ? (
           <div className="card" style={{ background: 'var(--grey)', border: 0, marginTop: '1rem' }}>
@@ -201,6 +219,7 @@ export function StrategyTab() {
 
       <section className="card">
         <h2>2. Framework</h2>
+        {!st.directionCurrent && <p className="small locked-why">{!st.sourceApproved ? 'Locked until you approve the source and choose a direction.' : !current.length ? 'Locked until you develop options and choose one.' : 'Locked until you choose a direction above with "Choose this direction".'}</p>}
         {chosen && <p className="small">Direction: <strong>{(chosen.edited_content ?? chosen.content).name}</strong>, approved by {st.direction!.actor_email} on {new Date(st.direction!.created_at).toLocaleDateString()}{!st.directionCurrent && <strong> · Out of date: choose a direction again.</strong>}</p>}
         <p>
           <button disabled={!st.directionCurrent || !!busy} onClick={() => run('Drafting the framework: three passes, then a review (about 10 minutes)...', () => api(`/api/admin/projects/${pid}/strategy/draft`, { method: 'POST' }).then(load), 'Draft ready.')}>{st.version ? 'Draft a new version' : 'Draft framework'}</button>{' '}

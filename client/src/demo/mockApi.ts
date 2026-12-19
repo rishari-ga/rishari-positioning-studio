@@ -8,7 +8,7 @@ import { NARRATIVE_SECTIONS, fieldCoverage, runChecks, renderPrompt, buildConnec
 import type { Content, FocusOffer } from '@shared/narrative';
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-const KEY = 'rishari-demo-state-v3';
+const KEY = 'rishari-demo-state-v4';
 
 export const DEMO_USERS = {
   client: { id: 'u-client', email: 'founder@harborlane.example', displayName: 'Dana Reyes (fictional)', isAdmin: false },
@@ -42,7 +42,7 @@ type Project = {
   id: string; name: string; company_name: string; status: string; is_fictional: boolean; created_at: string;
   clientId: string | null; clientEmail: string | null; acknowledged: boolean;
   answers: Json[]; offers: Json[]; progress: Json[]; submissions: Json[]; attachments: Json[]; notes: Json[]; activity: Json[];
-  stakeholders: Json[]; clarifications: Json[]; flags: Json[]; overrides: Json[]; approvals: Json[];
+  stakeholders: Json[]; clarifications: Json[]; flags: Json[]; overrides: Json[]; approvals: Json[]; agenda?: Json[];
   customerGroups: Json[]; personas: Json[]; links: Json[]; connectionReviews: Json[];
 };
 
@@ -55,12 +55,12 @@ const blank = (p: Partial<Project>): Project => ({
 function seedState() {
   const a = (key: string, value: unknown, status = 'answered', evidence_status: string | null = null, persona_id: string | null = null, offer_id: string | null = null) =>
     ({ question_id: `q-${key}`, offer_id, persona_id, value, status, context_note: null, evidence_status, reused_from_key: null, revision: 1 });
-  const harbor = blank({ id: 'p-harbor', name: 'Harbor Lane discovery', company_name: 'Harbor Lane Fictional Co', clientId: DEMO_USERS.client.id, clientEmail: DEMO_USERS.client.email,
+  const harbor = blank({ id: '00000000-0000-4000-8000-00000000a001', name: 'Harbor Lane discovery', company_name: 'Harbor Lane Fictional Co', clientId: DEMO_USERS.client.id, clientEmail: DEMO_USERS.client.email,
     activity: [{ action: 'project.created', actor_email: DEMO_USERS.admin.email, created_at: now() }] });
   const O = 'o-1', D = 'o-3', OWN = 'pe-owner', OM = 'pe-office', CTRL = 'pe-controller';
   // Fictional example. Every name, company, and answer below is made up.
   const northfield = blank({
-    id: 'p-northfield', name: 'Northfield discovery (fictional)', company_name: 'Northfield Advisory (fictional)', status: 'submitted', clientId: 'u-other', clientEmail: 'partner@northfield.example', acknowledged: true,
+    id: '00000000-0000-4000-8000-00000000a002', name: 'Northfield discovery (fictional)', company_name: 'Northfield Advisory (fictional)', status: 'submitted', clientId: 'u-other', clientEmail: 'partner@northfield.example', acknowledged: true,
     answers: [
       a('m1_company', 'Northfield Advisory (fictional)'), a('m1_model', ['Consulting or professional services']), a('m1_stage', ['Serving early customers']),
       a('m1_what', 'We help family-owned manufacturers get their books and forecasting in shape before a sale or a handoff to the next generation.'),
@@ -368,7 +368,59 @@ async function handle(method: string, path: string, body: unknown, query: URLSea
       let s: RegExpMatchArray | null;
       if ((s = rest.match(/^offers\/(.+)\/scope$/))) { const o = p.offers.find((x) => x.id === s![1]); if (o) o.in_scope = b.inScope; log(p, 'offer.scope_set'); save(); return { ok: true }; }
       if (rest === 'activity') return p.activity;
-      if (rest === 'narrative') return { coverage: coverage(p, buildContent(p)), clarifications: [...p.clarifications].reverse() };
+      // Review after submission: agenda, the four choices, and what's still open (mirrors server/services/agenda.ts).
+      const ag = (p.agenda ??= []);
+      const openCount = () => ({ undecidedFlags: p.flags.filter((f) => !f.decision).length, agendaOpen: ag.filter((a) => a.status === 'open').length, requestsOpen: p.clarifications.filter((c) => c.status === 'open').length });
+      const addAgenda = (source_type: string, source_key: string | null, title: string, detail: string | null = null, client_question: string | null = null) => {
+        const ex = source_key ? ag.find((a) => a.source_type === source_type && a.source_key === source_key && a.status !== 'removed') : null;
+        if (ex) { ex.status = 'open'; return ex; }
+        const it = { id: uid('a'), source_type, source_key, title, detail, client_question, status: 'open', position: ag.length + 1, created_at: now() }; ag.push(it); return it;
+      };
+      const dropAgenda = (source_type: string, source_key: string) => ag.forEach((a) => { if (a.source_type === source_type && a.source_key === source_key) a.status = 'removed'; });
+      const requests = (): Json[] => p.clarifications.filter((c: Json) => c.status !== 'withdrawn').reverse().map((c: Json) => ({ ...c, question: modules.flatMap((mm) => mm.questions).find((q) => q.key === c.question_key)?.prompt ?? c.question_key }));
+      if (rest === 'agenda') {
+        if (method === 'POST') { const it = addAgenda('manual', null, b.title); save(); return { id: it.id }; }
+        return { items: ag.filter((a) => a.status !== 'removed').sort((x, y) => Number(x.status === 'done') - Number(y.status === 'done') || x.position - y.position) };
+      }
+      if ((s = rest.match(/^agenda\/(.+)$/))) {
+        const it = ag.find((a) => a.id === s![1]); if (!it) throw new HttpErr(404, 'Not found');
+        if (b.move) { const open = ag.filter((a) => a.status === 'open').sort((x, y) => x.position - y.position); const i = open.indexOf(it); const j = b.move === 'up' ? i - 1 : i + 1; if (open[j]) [it.position, open[j].position] = [open[j].position, it.position]; }
+        if (b.status) { it.status = b.status; if (b.status === 'removed' && it.source_type === 'flag') { const f = p.flags.find((x) => x.id === it.source_key); if (f?.decision === 'agenda') f.decision = null; } }
+        save(); return { ok: true };
+      }
+      if ((s = rest.match(/^notes\/(.+)\/agenda$/))) { const n = p.notes.find((x) => x.id === s![1]); if (n) addAgenda('note', n.id, String(n.body).split('\n')[0], n.body); save(); return { ok: true }; }
+      if (rest === 'coverage/action') {
+        const key = `${b.fieldKey}|${b.offerId ?? ''}|${b.personaId ?? ''}`;
+        const f = coverage(p, buildContent(p)).flatMap((x: Json) => x.scopes).filter((sc: Json) => (sc.offer?.id ?? null) === (b.offerId ?? null) && (sc.persona?.id ?? null) === (b.personaId ?? null)).flatMap((sc: Json) => sc.fields.map((ff: Json) => ({ ...ff, scopeName: sc.persona?.name ?? sc.offer?.name ?? null }))).find((ff: Json) => ff.key === b.fieldKey);
+        if (!f) throw new HttpErr(400, 'Unknown coverage item.');
+        dropAgenda('coverage', key);
+        p.clarifications.forEach((c) => { if (c.source_key === key && c.status === 'open') c.status = 'withdrawn'; });
+        p.overrides = p.overrides.filter((x) => !(x.field_key === b.fieldKey && (x.offer_id ?? null) === (b.offerId ?? null) && (x.persona_id ?? null) === (b.personaId ?? null)));
+        const ov = (status: string) => p.overrides.push({ field_key: b.fieldKey, offer_id: b.offerId ?? null, persona_id: b.personaId ?? null, status });
+        if (b.action === 'agenda') addAgenda('coverage', key, f.scopeName ? `${f.label} (${f.scopeName})` : f.label, f.reason, f.prompt);
+        else if (b.action === 'ask') { if (!f.questionKey) throw new HttpErr(400, 'There is no single question to send for this item. Discuss it on the call instead.'); p.clarifications.push({ id: uid('c'), question_key: f.questionKey, offer_id: b.offerId ?? null, persona_id: b.personaId ?? null, note: null, status: 'open', source_key: key, created_at: now() }); }
+        else if (b.action === 'assumption') ov('hypothesis'); else if (b.action === 'not_needed') ov('not_applicable'); else if (b.action === 'covered') ov('captured');
+        save(); return { ok: true };
+      }
+      if (rest === 'narrative') {
+        const reqs = requests();
+        return {
+          coverage: coverage(p, buildContent(p)).map((sec: Json) => ({ ...sec, scopes: sec.scopes.map((sc: Json) => ({ ...sc, fields: sc.fields.map((f: Json) => {
+            const key = `${f.key}|${sc.offer?.id ?? ''}|${sc.persona?.id ?? ''}`;
+            const decision = ag.some((a) => a.source_type === 'coverage' && a.source_key === key && a.status === 'open') ? 'agenda'
+              : reqs.some((r) => r.status === 'open' && r.source_key === key) ? 'ask'
+              : f.overridden ? ({ hypothesis: 'assumption', not_applicable: 'not_needed', captured: 'covered' } as Record<string, string>)[f.status] ?? 'set' : null;
+            return { ...f, itemKey: key, decision };
+          }) })) })),
+          clarifications: reqs,
+        };
+      }
+      // AI features aren't in the preview. These keep the pages usable without them.
+      if (rest === 'briefing') { if (method === 'POST') throw new HttpErr(503, 'AI features are not available in the preview.'); return null; }
+      if (rest === 'strategy') return { sourceApproved: p.approvals.some((a) => !a.stale) ? { version: Number(p.approvals.find((a) => !a.stale)!.target_version) } : null, options: [], direction: null, version: null, sections: [], versions: [], directionCurrent: false,
+        carried: { open: [...ag.filter((a) => a.status === 'open').map((a) => `Call agenda: ${a.title}`), ...requests().filter((r) => r.status === 'open').map((r) => `Asked the client: ${r.question}`)], assumptions: [] } };
+      if (rest.startsWith('strategy/') || rest === 'ai-review') throw new HttpErr(503, 'AI features are not available in the preview.');
+      if (rest === 'dashboard') return { completion: { answered: 0, total: 0, pct: 0 }, coverage: { captured: 0, total: 0, pct: 0 }, flags: { high: 0, medium: 0, low: p.flags.filter((f) => !f.decision).length }, lastActive: null, ai: { cents: 0, capCents: 1500 }, stages: [], open: openCount() };
       if (rest === 'coverage') {
         p.overrides = p.overrides.filter((x) => !(x.field_key === b.fieldKey && (x.offer_id ?? null) === (b.offerId ?? null) && (x.persona_id ?? null) === (b.personaId ?? null)));
         if (b.status) p.overrides.push({ field_key: b.fieldKey, offer_id: b.offerId ?? null, persona_id: b.personaId ?? null, status: b.status });
@@ -400,11 +452,12 @@ async function handle(method: string, path: string, body: unknown, query: URLSea
       if ((s = rest.match(/^flags\/(.+)$/))) {
         const f = p.flags.find((x) => x.id === s![1]);
         if (!f) throw new HttpErr(404, 'Not found');
-        if (b.decision === 'clarification_requested') {
-          const ref = f.source_refs[0];
-          if (!ref) throw new HttpErr(400, 'This flag has no linked question to ask about. Add it to the agenda instead.');
-          p.clarifications.push({ id: uid('c'), question_key: ref.questionKey, offer_id: ref.offerId, persona_id: ref.personaId ?? null, note: f.client_question, status: 'open', created_at: now() });
-        }
+        const ref = f.source_refs.find((r: Json) => r.questionKey);
+        if (b.decision === 'clarification_requested' && !ref) throw new HttpErr(400, 'This flag has no single question to send. Discuss it on the call instead.');
+        if (b.decision !== 'agenda') dropAgenda('flag', f.id);
+        if (b.decision !== 'clarification_requested') p.clarifications.forEach((c) => { if (c.flag_id === f.id && c.status === 'open') c.status = 'withdrawn'; });
+        if (b.decision === 'agenda') addAgenda('flag', f.id, f.issue, f.noticed, f.client_question);
+        if (b.decision === 'clarification_requested') p.clarifications.push({ id: uid('c'), question_key: ref.questionKey, offer_id: ref.offerId, persona_id: ref.personaId ?? null, note: f.client_question, status: 'open', flag_id: f.id, created_at: now() });
         f.decision = b.decision; save(); return f;
       }
       if (rest === 'source-brief') {
@@ -427,7 +480,7 @@ async function handle(method: string, path: string, body: unknown, query: URLSea
           if (['discovery', 'submitted'].includes(p.status)) p.status = 'in_review';
           log(p, 'source.approved'); save(); return { ok: true };
         }
-        return { basis, approvals: p.approvals };
+        return { basis, approvals: p.approvals, open: openCount() };
       }
     }
   }

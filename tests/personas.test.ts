@@ -10,7 +10,7 @@ import { migrate } from '../server/db/migrate.js';
 import { seedContent } from '../server/seed/seed.js';
 import { createApp } from '../server/app.js';
 import { ACK } from '../shared/content.js';
-import { renderPrompt, TERMS, fill } from '../shared/narrative.js';
+import { renderPrompt, TERMS, fill, CONNECTION_TARGETS } from '../shared/narrative.js';
 import { MODULES } from '../server/seed/questions.js';
 import { approvedSourceForGeneration } from '../server/services/narrative.js';
 
@@ -202,6 +202,31 @@ describe('personas and connected plans', () => {
     expect(company.consequences[0].value).toBe('Deadlines keep slipping each spring.');
     expect(opsS.consequences[0].value).toBe('Weeks of follow-up emails.');
     expect(s.find((x) => x.personaId === finance)!.success[0].value).toBeNull(); // not borrowed from anyone else
+  });
+
+  it('fills a connection gap as soon as the client answers the question its "Add it" link opens', async () => {
+    const c = await as(CLIENT);
+    const before = (await connections(c)).find((x) => x.personaId === clerk)!;
+    expect(before.missing).toEqual(expect.arrayContaining(['Success', 'Consequences if nothing changes']));
+    const t = CONNECTION_TARGETS.persona;
+    await put(c, t.success.question, { value: 'Closes the day without a pile of unanswered requests.', status: 'answered' }, { personaId: clerk }).expect(200);
+    await put(c, t.consequences.question, { value: 'Missing a filing deadline for a client.', status: 'answered' }, { personaId: clerk }).expect(200);
+    const after = (await connections(c)).find((x) => x.personaId === clerk)!;
+    expect(after.missing).not.toContain('Success');
+    expect(after.missing).not.toContain('Consequences if nothing changes');
+    expect(after.consequences.find((x) => x.label === 'What they want to prevent')!.value).toBe('Missing a filing deadline for a client.');
+  });
+
+  it('points every "Add it" link at a question that is still asked, in the chapter it names', () => {
+    for (const scope of [CONNECTION_TARGETS.company, CONNECTION_TARGETS.persona]) {
+      for (const t of Object.values(scope)) {
+        const m = MODULES.find((x) => x.key === t.chapter);
+        expect(m, t.chapter).toBeDefined();
+        const q = m!.questions.find((x) => x.key === t.question);
+        expect(q, t.question).toBeDefined();
+        expect(!!q!.perPersona, t.question).toBe(t.perPersona);
+      }
+    }
   });
 
   it('captures both how the solution works and the customer plan', async () => {

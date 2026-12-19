@@ -12,6 +12,7 @@ import { notFound } from '../http.js';
 import { audit } from './audit.js';
 import { requireAdmin } from './permissions.js';
 import { fill } from '../../shared/narrative.js';
+import { CALL_QUESTIONS } from '../seed/questions.js';
 
 export type AgendaSource = 'coverage' | 'flag' | 'note' | 'manual';
 export const coverageKey = (fieldKey: string, offerId: string | null | undefined, personaId: string | null | undefined) =>
@@ -129,4 +130,19 @@ export async function openItems(projectId: string, db: Db = pool) {
 export async function agendaView(admin: CurrentUser, projectId: string) {
   requireAdmin(admin);
   return { items: await listAgenda(projectId) };
+}
+
+// Intake trim, Dec 2026: a few questions moved from the client intake to the kickoff call. When the client submits,
+// they go on the call agenda so nothing the strategy needs is lost. An item the reviewer already removed or finished
+// is never added back on a later submission.
+export async function addCallQuestions(user: CurrentUser, projectId: string, offers: { id: string; name: string }[], db: Db = pool) {
+  for (const q of CALL_QUESTIONS) {
+    const scopes = q.perOffer ? offers.map((o) => ({ key: coverageKey(q.field!, o.id, null), title: `${q.title} (${o.name})` })) : [{ key: q.field ? coverageKey(q.field, null, null) : `call:${q.key}`, title: q.title }];
+    for (const sc of scopes) {
+      const sourceType: AgendaSource = q.field ? 'coverage' : 'manual';
+      const seen = (await db.query('SELECT 1 FROM agenda_items WHERE project_id=$1 AND source_type=$2 AND source_key=$3', [projectId, sourceType, sc.key])).rowCount;
+      if (seen) continue;
+      await addAgendaItem(user, projectId, { sourceType, sourceKey: sc.key, title: sc.title, detail: 'Asked on the call instead of in the intake.', clientQuestion: q.question }, db);
+    }
+  }
 }

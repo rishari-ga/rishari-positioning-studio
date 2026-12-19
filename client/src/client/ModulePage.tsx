@@ -5,7 +5,7 @@ import { api, authHeader, hasContent, findAnswer, priorityPersonas } from '../ap
 import type { Discovery, Module, Question, Offer, FocusOffer, Persona, CustomerGroup, SolutionLink } from '../api';
 import { EVIDENCE_LABELS } from '@shared/content';
 import { renderPrompt, fill, thePersona, EVIDENCE_OPTIONS, PURCHASE_ROLES, FIT_OPTIONS, TERMS } from '@shared/narrative';
-import { WebsiteStep, WebsiteDraftNote } from './Website';
+import { WebsiteStep, WebsiteDraftNote, WebsiteSuggestion } from './Website';
 import { useDiscovery, DiscoveryCtx } from './ProjectRoutes';
 import { useAutosave } from './useAutosave';
 import type { Draft, SaveStatus } from './useAutosave';
@@ -303,7 +303,7 @@ export function ModulePage() {
         )}
         {si === 0 && mi === 0 && <p className="dictate-tip"><strong>Tip:</strong> {DICTATION.shortBefore} <a href={DICTATION.url} target="_blank" rel="noopener noreferrer">{DICTATION.app}<span className="sr-only"> (opens in a new tab)</span></a>{DICTATION.shortAfter}</p>}
         {m.key === 'customer_company' && si === 0 && <Definitions />}
-        {['customer_personas', 'problems', 'solution', 'success', 'nothing_changes'].includes(m.key) && si === 0 && <Definitions compact />}
+        {['customer_personas', 'problems', 'solution', 'success'].includes(m.key) && si === 0 && <Definitions compact />}
         {needsPersonas && si === 0 && (
           <p className="notice">Questions for each persona appear here after you add personas in <Link to={`/p/${d.project.id}/m/customer_personas/0`}>Your customer personas</Link>.</p>
         )}
@@ -458,13 +458,33 @@ function useReuse(q: Question) {
   return null;
 }
 
+// "How do you know this?" Several can be true at once, so each choice toggles on its own.
+// "I don't know yet" can't sit with the others, so choosing it clears them, and choosing another clears it.
+function EvidencePicker({ value, onChange }: { value: string[]; onChange: (list: string[]) => void }) {
+  const toggle = (v: string) => {
+    let next = value.includes(v) ? value.filter((x) => x !== v) : v === 'unknown' ? ['unknown'] : [...value.filter((x) => x !== 'unknown'), v];
+    next = EVIDENCE_OPTIONS.map((o) => o.value).filter((x) => next.includes(x)); // strongest first
+    onChange(next);
+  };
+  return (
+    <fieldset className="evidence">
+      <legend>How do you know this? <span className="muted">(optional, choose all that apply)</span></legend>
+      <div className="chips">
+        {EVIDENCE_OPTIONS.map((o) => (
+          <button key={o.value} type="button" className="chip" aria-pressed={value.includes(o.value)} onClick={() => toggle(o.value)}>{o.label}</button>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: FocusOffer | null; persona: Persona | null; compact?: boolean }) {
   const { d, patchAnswer } = useDiscovery();
   const offerId = q.per_offer && d.focusOffers.length ? offer?.id ?? null : null;
   const personaId = q.per_persona ? persona?.id ?? null : null;
   const existing = findAnswer(d, q.id, offerId, personaId);
-  const initial: Draft = { value: existing?.value ?? null, status: existing?.status ?? 'empty', contextNote: existing?.context_note ?? null, evidenceStatus: existing?.evidence_status ?? null, reusedFromKey: existing?.reused_from_key ?? null };
-  const onSaved = useCallback((rev: number, dr: Draft) => patchAnswer({ questionId: q.id, offerId, personaId, revision: rev, value: dr.value, status: dr.status, contextNote: dr.contextNote, evidenceStatus: dr.evidenceStatus ?? null, reusedFromKey: dr.reusedFromKey ?? null }), [patchAnswer, q.id, offerId, personaId]);
+  const initial: Draft = { value: existing?.value ?? null, status: existing?.status ?? 'empty', contextNote: existing?.context_note ?? null, evidenceStatus: existing?.evidence_status ?? null, evidenceSources: existing?.evidence_sources?.length ? existing.evidence_sources : existing?.evidence_status ? [existing.evidence_status] : [], reusedFromKey: existing?.reused_from_key ?? null };
+  const onSaved = useCallback((rev: number, dr: Draft) => patchAnswer({ questionId: q.id, offerId, personaId, revision: rev, value: dr.value, status: dr.status, contextNote: dr.contextNote, evidenceStatus: dr.evidenceStatus ?? null, evidenceSources: dr.evidenceSources ?? [], reusedFromKey: dr.reusedFromKey ?? null }), [patchAnswer, q.id, offerId, personaId]);
   const { draft, setDraft, status, error, flush, retry } = useAutosave(d.project.id, q.key, offerId, personaId, initial, existing?.revision ?? 0, onSaved);
   const [reuseDismissed, setReuseDismissed] = useState(false);
   const [ask, setAsk] = useState(0);
@@ -486,6 +506,8 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
     setDraft({ ...draft, status: draft.status === st ? (filled(draft.value) ? 'answered' : 'empty') : st }, true);
   };
   const reuse = !reuseDismissed && !filled(draft.value) && draft.status === 'empty' ? found : null;
+  const suggestion = <WebsiteSuggestion qKey={q.key} current={draft.value} fromWebsite={draft.reusedFromKey === 'website'}
+    onUse={(value) => setDraft({ ...draft, value, status: 'answered', reusedFromKey: 'website' }, true)} />;
 
   const label = compact
     ? <label htmlFor={id}>{prompt}</label>
@@ -521,6 +543,7 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
               </label>
             ))}
           </div>
+          {suggestion}
           <SaveIndicator status={status} error={error} onRetry={retry} />
         </fieldset>
       );
@@ -548,16 +571,9 @@ function QuestionEditor({ q, offer, persona, compact }: { q: Question; offer: Fo
       {draft.reusedFromKey === 'website' ? <WebsiteDraftNote />
         : draft.reusedFromKey && <p className="small muted">Copied from an earlier answer at your request. Edit it if anything is different here.</p>}
       {input}
+      {suggestion}
       {q.asks_evidence && filled(draft.value) && draft.status === 'answered' && (
-        <fieldset className="evidence">
-          <legend>How do you know this? <span className="muted">(optional)</span></legend>
-          <div className="chips">
-            {EVIDENCE_OPTIONS.map((o) => (
-              <button key={o.value} type="button" className="chip" aria-pressed={draft.evidenceStatus === o.value}
-                onClick={() => setDraft({ ...draft, evidenceStatus: draft.evidenceStatus === o.value ? null : o.value }, true)}>{o.label}</button>
-            ))}
-          </div>
-        </fieldset>
+        <EvidencePicker value={draft.evidenceSources ?? []} onChange={(list) => setDraft({ ...draft, evidenceSources: list, evidenceStatus: list[0] ?? null }, true)} />
       )}
       {(q.allow_not_sure || q.allow_not_applicable) && (
         <div className="alt-actions">
@@ -612,10 +628,19 @@ export function GroupsEditor({ q }: { q: Question }) {
   // Typing a type and pressing Continue (without Add) saves it, instead of stopping the client.
   useUnsavedForm('a customer company type', name.trim(), '', add);
   const groups = d.customerGroups;
+  const siteType = d.prefill?.suggestions?.customerType;
+  const showSiteType = !!siteType && !groups.some((g) => g.name.trim().toLowerCase() === siteType.toLowerCase());
   return (
     <div className="field">
       <h2 className="question-prompt">{q.prompt}</h2>
       {q.help_text && <p className="help">{q.help_text}</p>}
+      {showSiteType && groups.length > 0 && (
+        <div className="card site-suggestion">
+          <p className="small" style={{ marginBottom: '0.4rem' }}><span className="tag">From your website</span> Your website suggests you sell to:</p>
+          <p className="site-suggestion-text">{siteType}</p>
+          <button type="button" className="quiet" onClick={async () => { try { await api(`${base}/customer-groups`, { method: 'POST', json: { name: siteType } }); await reload(); } catch (x) { setErr((x as Error).message); } }}>Add this type</button>
+        </div>
+      )}
       {found && !groups.length && <div className="card" style={{ background: 'var(--grey)', border: 0 }}><p className="small" style={{ marginBottom: '0.3rem' }}><strong>You may have answered this already.</strong> Earlier, for "{found.prompt}", you wrote:</p><p style={{ whiteSpace: 'pre-wrap', marginBottom: '0.5rem' }}>{found.text}</p><button type="button" className="quiet" onClick={() => setName(found.text.slice(0, 300))}>Use this as a starting point</button></div>}
       {groups.length > 0 && (
         <fieldset className="field">
@@ -679,7 +704,7 @@ export function PersonasEditor({ q }: { q: Question }) {
 export function PersonaForm({ persona, onDone }: { persona: Partial<Persona>; onDone: () => void }) {
   const base = useListBase();
   const { d } = useDiscovery();
-  const [start] = useState(() => ({ role_title: persona.role_title ?? '', responsibility: persona.responsibility ?? '', purchase_roles: persona.purchase_roles ?? [], goal: persona.goal ?? '', problem: persona.problem ?? '', is_priority: persona.is_priority ?? true, evidence_status: persona.evidence_status ?? '' }));
+  const [start] = useState(() => ({ role_title: persona.role_title ?? '', responsibility: persona.responsibility ?? '', purchase_roles: persona.purchase_roles ?? [], goal: persona.goal ?? '', problem: persona.problem ?? '', is_priority: persona.is_priority ?? true, evidence_sources: persona.evidence_sources?.length ? persona.evidence_sources : persona.evidence_status ? [persona.evidence_status] : [] as string[] }));
   const [f, setF] = useState(start);
   const [status, setStatus] = useState<SaveStatus>('idle');
   useUnsavedForm('a persona', status === 'saved' ? start : f, start);
@@ -694,7 +719,7 @@ export function PersonaForm({ persona, onDone }: { persona: Partial<Persona>; on
   return (
     <form className="card" onSubmit={async (e) => {
       e.preventDefault(); setStatus('saving'); setErr('');
-      const body = { roleTitle: f.role_title.trim(), responsibility: f.responsibility || null, purchaseRoles: f.purchase_roles, goal: f.goal || null, problem: f.problem || null, isPriority: f.is_priority, evidenceStatus: f.evidence_status || null };
+      const body = { roleTitle: f.role_title.trim(), responsibility: f.responsibility || null, purchaseRoles: f.purchase_roles, goal: f.goal || null, problem: f.problem || null, isPriority: f.is_priority, evidenceSources: f.evidence_sources };
       try { await api(`${base}/personas${persona.id ? `/${persona.id}` : ''}`, { method: persona.id ? 'PUT' : 'POST', json: body }); setStatus('saved'); onDone(); }
       catch (x) { setStatus('failed'); setErr((x as Error).message); }
     }}>
@@ -713,13 +738,7 @@ export function PersonaForm({ persona, onDone }: { persona: Partial<Persona>; on
       </fieldset>
       {field('goal', 'What are they trying to achieve?')}
       {field('problem', 'What problem makes that difficult?')}
-      <div className="field">
-        <label htmlFor="pf-ev">How do you know this? (optional)</label>
-        <select id="pf-ev" value={f.evidence_status} onChange={(e) => setF({ ...f, evidence_status: e.target.value })} style={{ maxWidth: '20rem' }}>
-          <option value="">Choose one</option>
-          {EVIDENCE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-      </div>
+      <EvidencePicker value={f.evidence_sources} onChange={(list) => setF({ ...f, evidence_sources: list })} />
       <label className="choice" style={{ marginBottom: '1rem' }}><input type="checkbox" checked={f.is_priority} onChange={(e) => setF({ ...f, is_priority: e.target.checked })} /><span>Focus on this persona now. We'll ask a few more questions about them.</span></label>
       <SaveIndicator status={status} error={err} />
       <button type="submit" disabled={!f.role_title.trim() || status === 'saving'}>Save persona</button>{' '}
@@ -763,7 +782,7 @@ export function LinkForm({ link, persona, onDone }: { link: Partial<SolutionLink
   const base = useListBase();
   const { d } = useDiscovery();
   const company = !persona;
-  const [start] = useState(() => ({ offer_id: link.offer_id ?? '', fit: link.fit ?? 'direct', capability: link.capability ?? '', how_it_helps: link.how_it_helps ?? '', benefit: link.benefit ?? '', out_of_scope: link.out_of_scope ?? '', evidence_status: link.evidence_status ?? '' }));
+  const [start] = useState(() => ({ offer_id: link.offer_id ?? '', fit: link.fit ?? 'direct', capability: link.capability ?? '', how_it_helps: link.how_it_helps ?? '', benefit: link.benefit ?? '', out_of_scope: link.out_of_scope ?? '', evidence_sources: link.evidence_sources?.length ? link.evidence_sources : link.evidence_status ? [link.evidence_status] : [] as string[] }));
   const [f, setF] = useState(start);
   const [status, setStatus] = useState<SaveStatus>('idle');
   useUnsavedForm('a connection', status === 'saved' ? start : f, start);
@@ -776,7 +795,7 @@ export function LinkForm({ link, persona, onDone }: { link: Partial<SolutionLink
   return (
     <form className="card" onSubmit={async (e) => {
       e.preventDefault(); setStatus('saving'); setErr('');
-      const body = { personaId: persona?.id ?? null, offerId: noOffer ? null : f.offer_id || null, fit: f.fit, capability: f.capability || null, howItHelps: f.how_it_helps || null, benefit: f.benefit || null, outOfScope: f.out_of_scope || null, evidenceStatus: f.evidence_status || null };
+      const body = { personaId: persona?.id ?? null, offerId: noOffer ? null : f.offer_id || null, fit: f.fit, capability: f.capability || null, howItHelps: f.how_it_helps || null, benefit: f.benefit || null, outOfScope: f.out_of_scope || null, evidenceSources: noOffer ? [] : f.evidence_sources };
       try { await api(`${base}/links${link.id ? `/${link.id}` : ''}`, { method: link.id ? 'PUT' : 'POST', json: body }); setStatus('saved'); onDone(); }
       catch (x) { setStatus('failed'); setErr((x as Error).message); }
     }}>
@@ -807,13 +826,7 @@ export function LinkForm({ link, persona, onDone }: { link: Partial<SolutionLink
       </>)}
       {noOffer && <p className="small muted">That's useful to know. We'll note that nothing you offer fits this {company ? 'problem' : 'persona'} directly yet.</p>}
       {!noOffer && (
-        <div className="field">
-          <label htmlFor="lf-ev">How do you know this? (optional)</label>
-          <select id="lf-ev" value={f.evidence_status} onChange={(e) => setF({ ...f, evidence_status: e.target.value })} style={{ maxWidth: '20rem' }}>
-            <option value="">Choose one</option>
-            {EVIDENCE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </div>
+        <EvidencePicker value={f.evidence_sources} onChange={(list) => setF({ ...f, evidence_sources: list })} />
       )}
       {err && <p className="notice" role="alert">{err}</p>}
       <SaveIndicator status={status} error={undefined} />
@@ -866,7 +879,7 @@ export function OffersEditor({ q }: { q: Question }) {
       <h2 className="question-prompt">{q.prompt}</h2>
       {q.help_text && <p className="help">{q.help_text}</p>}
       {d.offers.length === 0 && !editing && <p className="muted">Nothing added yet.</p>}
-      {d.offers.map((o) => editing?.id === o.id ? null : (
+      {d.offers.map((o) => editing?.id === o.id ? <OfferForm key={o.id} offer={editing} onDone={async () => { setEditing(null); await reload(); }} /> : (
         <div className="card" key={o.id}>
           <h3>{o.name}</h3>
           {o.description && <p>{o.description}</p>}
@@ -878,12 +891,52 @@ export function OffersEditor({ q }: { q: Question }) {
             : <button className="quiet" onClick={() => setRemoving(o.id)}>Remove</button>}
         </div>
       ))}
-      {editing ? <OfferForm offer={editing} onDone={async () => { setEditing(null); await reload(); }} /> : <button className="secondary" onClick={() => setEditing(emptyOffer)}>Add a product or service</button>}
+      <WebsiteOffers />
+      {editing && !editing.id ? <OfferForm offer={editing} onDone={async () => { setEditing(null); await reload(); }} /> : !editing && <button className="secondary" onClick={() => setEditing(emptyOffer)}>Add a product or service</button>}
+    </div>
+  );
+}
+
+// Products and services the website lists that aren't on the client's list yet, one click to add each.
+function WebsiteOffers() {
+  const base = useListBase();
+  const { d, reload } = useDiscovery();
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const have = new Set(d.offers.map((o) => o.name.trim().toLowerCase()));
+  const missing = (d.prefill?.suggestions?.offers ?? []).filter((o) => !have.has(o.name.toLowerCase()));
+  if (!missing.length) return null;
+  const add = async (list: typeof missing) => {
+    setErr('');
+    for (const o of list) {
+      setBusy(o.name);
+      try {
+        await api(`${base}/offers`, { method: 'POST', json: { name: o.name, description: o.description || null, intendedCustomer: o.intendedCustomer || null, availability: o.availability, pricingApproach: o.pricingApproach || null, fromWebsite: true } });
+      } catch (x) { setErr((x as Error).message); break; }
+    }
+    setBusy(''); await reload();
+  };
+  return (
+    <div className="card site-suggestion">
+      <p className="small" style={{ marginBottom: '0.4rem' }}><span className="tag">From your website</span> {missing.length === 1 ? 'This is' : 'These are'} on your website but not on your list yet.</p>
+      <ul className="plain">
+        {missing.map((o) => (
+          <li key={o.name} style={{ marginBottom: '0.5rem' }}>
+            <strong>{o.name}</strong>{o.description && <span className="small"> {o.description}</span>}{' '}
+            <button type="button" className="quiet" disabled={!!busy} onClick={() => add([o])}>{busy === o.name ? 'Adding...' : 'Add'}</button>
+          </li>
+        ))}
+      </ul>
+      {missing.length > 1 && <button type="button" className="quiet" disabled={!!busy} onClick={() => add(missing)}>Add all {missing.length}</button>}
+      {err && <p className="notice" role="alert">{err}</p>}
     </div>
   );
 }
 
 export function OfferForm({ offer, onDone }: { offer: Offer; onDone: () => void }) {
+  const formRef = useRef<HTMLFormElement>(null);
+  // The form opens where the product sits, so bring it into view and put the cursor in the name.
+  useEffect(() => { formRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); formRef.current?.querySelector<HTMLInputElement>('#of-name')?.focus({ preventScroll: true }); }, []);
   const base = useListBase();
   const { d } = useDiscovery();
   const [start] = useState(() => ({ ...offer }));
@@ -902,7 +955,7 @@ export function OfferForm({ offer, onDone }: { offer: Offer; onDone: () => void 
     </div>
   );
   return (
-    <form className="card" onSubmit={async (e) => {
+    <form className="card" ref={formRef} onSubmit={async (e) => {
       e.preventDefault(); setStatus('saving'); setErr('');
       const body = {
         name: f.name.trim(), description: f.description || null, intendedCustomer: f.intended_customer || null,

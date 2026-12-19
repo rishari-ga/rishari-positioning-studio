@@ -62,6 +62,9 @@ beforeAll(async () => {
 
 beforeEach(() => { calls.length = 0; config.ai.enabled = true; setProviderForTests(fake); });
 
+// Submitting adds the questions that moved to the kickoff call; these tests are about what a reviewer adds.
+const reviewerItems = <T,>(items: T[]) => items.filter((i) => (i as { detail?: string | null }).detail !== 'Asked on the call instead of in the intake.');
+
 describe('coverage choices', () => {
   it('puts a gap on the call agenda, and shows that on the coverage row', async () => {
     const a = await as(ADMIN);
@@ -69,11 +72,11 @@ describe('coverage choices', () => {
     await act(a, 'company.consequence', 'agenda').expect(200);
     const c = await coverage(a);
     expect(companyField(c, 'company.consequence').decision).toBe('agenda');
-    const items = await agenda(a);
+    const items = reviewerItems(await agenda(a));
     expect(items).toEqual([expect.objectContaining({ source_type: 'coverage', status: 'open', source_key: 'company.consequence||' })]);
     // Choosing it twice never creates a second agenda item.
     await act(a, 'company.consequence', 'agenda').expect(200);
-    expect((await agenda(a)).length).toBe(1);
+    expect(reviewerItems(await agenda(a)).length).toBe(1);
   });
 
   it('asks the client with the question as the client reads it, and replaces the earlier choice', async () => {
@@ -81,7 +84,7 @@ describe('coverage choices', () => {
     await act(a, 'company.consequence', 'ask').expect(200);
     const c = await coverage(a);
     expect(companyField(c, 'company.consequence').decision).toBe('ask');
-    expect((await agenda(a)).filter((i) => i.status === 'open')).toHaveLength(0); // moved off the agenda
+    expect(reviewerItems(await agenda(a)).filter((i) => i.status === 'open')).toHaveLength(0); // moved off the agenda
     const req = c.clarifications.find((r) => r.source_key === 'company.consequence||')!;
     expect(req.status).toBe('open');
     expect(req.question).not.toMatch(/^[a-z]+_[a-z_]+$/); // a real question, not an internal key
@@ -138,10 +141,10 @@ describe('agenda, briefing, and strategy', () => {
     const n = (await a.post(`/api/admin/projects/${pid}/notes`).send({ topicType: 'project', topicId: null, noteType: 'assumption', body: 'Owner is the first audience.\nConfirm on the call.' }).expect(200)).body;
     await a.post(`/api/admin/projects/${pid}/notes/${n.id}/agenda`).expect(200);
     await a.post(`/api/admin/projects/${pid}/agenda`).send({ title: 'Pricing for the audit' }).expect(200);
-    let items = (await agenda(a)).filter((i) => i.status === 'open');
+    let items = reviewerItems(await agenda(a)).filter((i) => i.status === 'open');
     expect(items.map((i) => i.title)).toEqual(['Owner is the first audience.', 'Pricing for the audit']);
     await a.patch(`/api/admin/projects/${pid}/agenda/${items[1].id}`).send({ move: 'up' }).expect(200);
-    items = (await agenda(a)).filter((i) => i.status === 'open');
+    items = reviewerItems(await agenda(a)).filter((i) => i.status === 'open');
     expect(items.map((i) => i.title)).toEqual(['Pricing for the audit', 'Owner is the first audience.']);
     await a.patch(`/api/admin/projects/${pid}/agenda/${items[0].id}`).send({ status: 'done' }).expect(200);
     expect((await agenda(a)).find((i) => i.id === items[0].id)!.status).toBe('done');

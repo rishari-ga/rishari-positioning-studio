@@ -58,10 +58,10 @@ export const NOTE_TYPES = ['confirmed', 'interpretation', 'assumption'] as const
 // in reused_from_key so the client sees where the wording came from and Rishari knows it started as a draft.
 export const WEBSITE_SOURCE = 'website';
 // The only answers a website draft may fill in. Beliefs, problems, success, and consequences stay in the client's own words.
-export const WEBSITE_DRAFT_KEYS = ['m1_company', 'm1_markets', 'm1_model', 'm1_what', 'm10_right'] as const;
+export const WEBSITE_DRAFT_KEYS = ['m1_company', 'm1_markets', 'm1_model', 'm1_what', 'm10_right', 'pl_steps', 'pl_confidence', 'n_guide_credibility', 'm9_categories', 'n_action_ready'] as const;
 export const WEBSITE_COPY = {
   heading: 'Start from your website',
-  body: "If you have a website, we can read your homepage and a few key pages and draft some answers for you: what your company does, the basics, your products or services, who you serve, and a few lines that show how you sound. You'll check and edit every draft. Nothing is drafted about your beliefs, your customers' problems, or results. Those need your own words.",
+  body: "If you have a website, we can read your homepage and a few key pages and draft some answers for you: what your company does, the basics, your products or services, who you serve, how working with you goes, the proof you can show, and a few lines that show how you sound. You'll check and edit every draft. If you've already answered something, we keep your answer and show the website's version next to it. Nothing is drafted about your beliefs, your customers' problems, or results. Those need your own words.",
   button: 'Draft answers from my website',
   noSite: "No website yet? That's fine. Press Continue and type your answers.",
   running: 'Reading your homepage and key pages. This usually takes under a minute. Please stay on this screen.',

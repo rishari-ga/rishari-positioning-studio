@@ -1,6 +1,5 @@
-import { buildSourceBrief, EVIDENCE_OPTIONS, FIT_OPTIONS, PURCHASE_ROLES, type Content } from '../../shared/narrative.js';
+import { buildSourceBrief, evidenceLabels, FIT_OPTIONS, PURCHASE_ROLES, type Content } from '../../shared/narrative.js';
 
-const ev = (v: string | null) => (v ? EVIDENCE_OPTIONS.find((o) => o.value === v)?.label ?? v : null);
 export const valueText = (v: unknown): string => {
   if (v == null) return '';
   if (typeof v === 'string') return v;
@@ -20,7 +19,7 @@ export function materialText(c: Content, opts: { company: string; includeBrief?:
   out.push(`All offers listed: ${c.offers.map((o) => `${o.name}${o.availability ? ` (${o.availability})` : ''}`).join('; ') || 'None'}`);
   if (c.customerGroups?.length) out.push(`Customer company types: ${c.customerGroups.map((g) => `${g.name}${g.is_priority ? ' (focus first)' : ''}`).join('; ')}`);
   for (const p of c.personas ?? []) {
-    out.push(`Persona "${p.role_title}"${p.is_priority ? ' (priority)' : ''}: roles ${p.purchase_roles.map((r) => PURCHASE_ROLES.find((x) => x.value === r)?.label ?? r).join(', ') || 'not given'}; goal: ${p.goal ?? 'not given'}; problem: ${p.problem ?? 'not given'}${p.evidence_status ? ` [${ev(p.evidence_status)}]` : ''}`);
+    out.push(`Persona "${p.role_title}"${p.is_priority ? ' (priority)' : ''}: roles ${p.purchase_roles.map((r) => PURCHASE_ROLES.find((x) => x.value === r)?.label ?? r).join(', ') || 'not given'}; goal: ${p.goal ?? 'not given'}; problem: ${p.problem ?? 'not given'}${p.evidence_status ? ` [${evidenceLabels(p.evidence_status, p.evidence_sources)}]` : ''}`);
   }
   for (const l of c.links ?? []) {
     out.push(`Connection for ${persona(l.persona_id) ?? 'the customer company'}: ${offer(l.offer_id) ?? 'no offer'} (${FIT_OPTIONS.find((f) => f.value === l.fit)?.label ?? l.fit}); what: ${l.capability ?? '-'}; how: ${l.how_it_helps ?? '-'}; benefit: ${l.benefit ?? '-'}${l.out_of_scope ? `; outside scope: ${l.out_of_scope}` : ''}`);
@@ -32,7 +31,7 @@ export function materialText(c: Content, opts: { company: string; includeBrief?:
       const v = valueText(e.value).trim();
       const st = STATUS[e.status];
       if (!v && !st) continue;
-      out.push(`[${e.questionKey}${scope ? ` | ${scope}` : ''}] ${e.prompt}\n  ${v || ''}${st ? ` (${st})` : ''}${e.evidenceStatus ? ` [${ev(e.evidenceStatus)}]` : ''}`);
+      out.push(`[${e.questionKey}${scope ? ` | ${scope}` : ''}] ${e.prompt}\n  ${v || ''}${st ? ` (${st})` : ''}${e.evidenceStatus ? ` [${evidenceLabels(e.evidenceStatus, e.evidenceSources)}]` : ''}`);
       for (const f of (c.followups ?? []).filter((x) => x.questionKey === e.questionKey && (x.offerId ?? null) === (e.offerId ?? null) && (x.personaId ?? null) === (e.personaId ?? null))) {
         out.push(`  Follow-up ${f.round}: ${f.question}\n  ${f.answer?.trim() || STATUS[f.status] || 'Skipped'}`);
       }

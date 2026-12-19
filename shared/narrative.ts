@@ -5,12 +5,12 @@
 export type FocusOffer = { id: string; name: string; availability: string | null };
 export type Persona = {
   id: string; role_title: string; responsibility: string | null; purchase_roles: string[]; goal: string | null; problem: string | null;
-  is_priority: boolean; evidence_status: string | null; needs_confirmation: boolean; customer_group_id: string | null;
+  is_priority: boolean; evidence_status: string | null; evidence_sources?: string[]; needs_confirmation: boolean; customer_group_id: string | null;
 };
 export type CustomerGroup = { id: string; name: string; description: string | null; is_priority: boolean; source?: string | null };
 export type SolutionLink = {
   id: string; persona_id: string | null; offer_id: string | null; fit: string; capability: string | null; how_it_helps: string | null;
-  benefit: string | null; out_of_scope: string | null; evidence_status: string | null;
+  benefit: string | null; out_of_scope: string | null; evidence_status: string | null; evidence_sources?: string[];
 };
 export type ConnectionReview = { persona_id: string | null; marked_for_discussion: boolean; correction: string | null };
 
@@ -73,7 +73,7 @@ export const FIT_OPTIONS: { value: string; label: string }[] = [
 
 export type Entry = {
   questionKey: string; prompt: string; offerId: string | null; personaId?: string | null; narrativeField: string | null; probeOf: string | null; reuseFrom?: string[];
-  value: unknown; status: string; evidenceStatus: string | null; reusedFromKey: string | null;
+  value: unknown; status: string; evidenceStatus: string | null; evidenceSources?: string[]; reusedFromKey: string | null;
 };
 export type Content = {
   focusOffers: FocusOffer[];
@@ -99,6 +99,10 @@ const FIELD_FALLBACK: Record<string, { field: string; company?: boolean }> = {
   'persona.consequence': { field: 'persona.work_impact' },
   'persona.consequence_support': { field: 'company.consequence_support', company: true },
   'persona.consequence_limits': { field: 'company.consequence_limits', company: true },
+  // Intake trim, Dec 2026: one question now asks for the result and how it would be noticed.
+  'company.success_signals': { field: 'company.success' },
+  'persona.success_signals': { field: 'persona.success' },
+  'guide.empathy_in_practice': { field: 'guide.empathy' },
 };
 export const find = (c: Content, field: string, s: Scope = {}): Entry | undefined => {
   const e = findExact(c, field, s);
@@ -216,14 +220,19 @@ export type Summary = {
   uncertain: string[]; missing: string[]; review: ConnectionReview | null;
 };
 
-const evLabel = (v: string | null | undefined) => (v ? EVIDENCE_OPTIONS.find((o) => o.value === v)?.label ?? v : null);
+// Every "How do you know this?" choice, strongest first (older answers have only the single one).
+export const evidenceLabels = (v: string | null | undefined, all?: string[] | null) => {
+  const list = all?.length ? all : v ? [v] : [];
+  return list.length ? list.map((x) => EVIDENCE_OPTIONS.find((o) => o.value === x)?.label ?? x).join('; ') : null;
+};
+const evLabel = (v: string | null | undefined, all?: string[] | null) => evidenceLabels(v, all);
 const statusNote = (e?: Entry) => (!e ? null : e.status === 'not_sure' ? "Not sure yet" : e.status === 'discuss' ? 'To discuss with Rishari' : e.status === 'not_applicable' ? 'Not applicable' : null);
 const val = (e?: Entry) => text(e) ?? statusNote(e);
 
 function linkViews(c: Content, personaId: string | null): LinkView[] {
   return linksFor(c, personaId).map((l) => ({
     id: l.id, offerName: offerName(c, l.offer_id), fit: l.fit, fitLabel: FIT_OPTIONS.find((f) => f.value === l.fit)?.label ?? l.fit,
-    capability: l.capability, howItHelps: l.how_it_helps, benefit: l.benefit, outOfScope: l.out_of_scope, evidence: evLabel(l.evidence_status),
+    capability: l.capability, howItHelps: l.how_it_helps, benefit: l.benefit, outOfScope: l.out_of_scope, evidence: evLabel(l.evidence_status, l.evidence_sources),
     planned: l.fit === 'planned' || offerPlanned(c, l.offer_id),
   }));
 }
@@ -244,8 +253,8 @@ export function buildConnections(c: Content): Summary[] {
         { label: 'What the customer company does', value: val(find(c, 'plan.customer_does')) },
         { label: 'Support and commitments', value: val(find(c, 'plan.confidence')) },
       ],
-      success: [{ label: 'What improves', value: val(succ), evidence: evLabel(succ?.evidenceStatus) }, { label: 'How they recognize it', value: val(sig), evidence: evLabel(sig?.evidenceStatus) }],
-      consequences: [{ label: 'What continues', value: val(keep), evidence: evLabel(keep?.evidenceStatus) }, { label: 'What could get harder', value: val(risk), evidence: evLabel(risk?.evidenceStatus) }],
+      success: [{ label: 'What improves', value: val(succ), evidence: evLabel(succ?.evidenceStatus, succ?.evidenceSources) }, { label: 'How they recognize it', value: val(sig), evidence: evLabel(sig?.evidenceStatus, sig?.evidenceSources) }],
+      consequences: [{ label: 'What continues', value: val(keep), evidence: evLabel(keep?.evidenceStatus, keep?.evidenceSources) }, { label: 'What could get harder', value: val(risk), evidence: evLabel(risk?.evidenceStatus, risk?.evidenceSources) }],
       uncertain: [], missing: [], review: review(null),
     };
     return finish(s, [goal, problem, succ, keep]);
@@ -260,11 +269,11 @@ export function buildConnections(c: Content): Summary[] {
       goal: p.goal?.trim() || null, problem: p.problem?.trim() || null, problemDetail: val(work), links: linkViews(c, p.id),
       plan: [{ label: 'Their part in the shared plan', value: val(role) }],
       success: [
-        { label: 'What they can do better', value: val(succ), evidence: evLabel(succ?.evidenceStatus) },
-        { label: 'How they know it helps', value: val(know), evidence: evLabel(know?.evidenceStatus) },
-        { label: 'What it means for them personally', value: val(personal), evidence: evLabel(personal?.evidenceStatus) },
+        { label: 'What they can do better', value: val(succ), evidence: evLabel(succ?.evidenceStatus, succ?.evidenceSources) },
+        { label: 'How they know it helps', value: val(know), evidence: evLabel(know?.evidenceStatus, know?.evidenceSources) },
+        { label: 'What it means for them personally', value: val(personal), evidence: evLabel(personal?.evidenceStatus, personal?.evidenceSources) },
       ],
-      consequences: [{ label: 'What they keep facing', value: val(keep), evidence: evLabel(keep?.evidenceStatus) }, { label: 'What they want to prevent', value: val(prev), evidence: evLabel(prev?.evidenceStatus) }],
+      consequences: [{ label: 'What they keep facing', value: val(keep), evidence: evLabel(keep?.evidenceStatus, keep?.evidenceSources) }, { label: 'What they want to prevent', value: val(prev), evidence: evLabel(prev?.evidenceStatus, prev?.evidenceSources) }],
       uncertain: p.needs_confirmation ? ['This persona was carried over from an earlier answer. Please confirm it.'] : [], missing: [], review: review(p.id),
     };
     return finish(s, [succ, keep], p);

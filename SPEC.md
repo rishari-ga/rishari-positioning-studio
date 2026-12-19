@@ -616,11 +616,20 @@ Website drafts (revised Dec 19, 2026, at Corey's request):
   company name, markets served, business model,
   "What does your company do, in your own words?",
   the products and services list, the customer company type,
-  and two or three lines copied word for word that show how
-  the company sounds.
+  the main steps to value, the support and commitments the
+  site states, the proof it shows (and which kinds), the
+  ready-now next step, and two or three lines copied word for
+  word that show how the company sounds.
 - Never draft origin, beliefs, customer problems, success,
   consequences, or any other judgment question.
 - Fill only empty answers. Never overwrite the client's words.
+  Where the client already answered, show the website's version
+  under their answer, marked "From your website," with "Use the
+  website's version," "Copy it," and "Hide." Products and a
+  customer company type the site lists but the client hasn't
+  added appear as one-click "Add" suggestions.
+- Editing a product or service opens the form in place, where
+  the product sits, not at the bottom of the list.
 - Mark every draft: "We drafted this from your website
   (example.com). Change anything that's off." Reviewers see
   which answers started as website drafts.
@@ -628,6 +637,18 @@ Website drafts (revised Dec 19, 2026, at Corey's request):
   data-use and acknowledgment gates as other AI features.
 - If the site can't be read or AI is unavailable, the client
   types their answers as usual.
+
+Intake trim (Dec 19, 2026, at Corey's request): 11 chapters.
+"What happens if nothing changes" is part of "Their problems";
+"Alternatives" and "Differentiation and value" are one chapter,
+"How you compare"; "Action and future direction" is no longer in
+the intake. Merged questions keep the same coverage fields
+(signals fall back to success, empathy in practice to empathy).
+The ready-now step is asked in "Your solution and plan." The
+not-ready-yet step, what happens after someone says yes, where
+the messaging is used first, and how we know it's working are
+added to the call agenda when the client submits. A reviewer's
+removed or finished agenda item is never added back.
 
 ==================================================
 11. CLIENT INTAKE CONFIRMATION

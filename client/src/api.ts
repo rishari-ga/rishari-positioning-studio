@@ -44,7 +44,7 @@ export type Module = { id: string; key: string; position: number; title: string;
 export type AnswerStatus = 'answered' | 'not_sure' | 'discuss' | 'empty' | 'not_applicable';
 export type Answer = {
   question_id: string; offer_id: string | null; persona_id: string | null; value: unknown; status: AnswerStatus; context_note: string | null;
-  evidence_status: string | null; reused_from_key: string | null; revision: number;
+  evidence_status: string | null; evidence_sources?: string[]; reused_from_key: string | null; revision: number;
 };
 export type FocusOffer = { id: string; name: string; availability: string | null };
 export type Stakeholder = {
@@ -78,7 +78,12 @@ export type Discovery = {
   // Drafts made from the client's website, if they asked for them.
   prefill?: WebsitePrefill | null;
 };
-export type WebsitePrefill = { url: string; status: 'running' | 'done' | 'failed'; applied_at: string | null; drafted: string[]; pages: string[]; message: string | null };
+export type WebsiteOffer = { name: string; description: string; intendedCustomer: string; availability: 'available' | 'planned' | null; pricingApproach: string };
+export type WebsitePrefill = {
+  url: string; status: 'running' | 'done' | 'failed'; applied_at: string | null; drafted: string[]; kept?: string[]; pages: string[]; message: string | null;
+  // The website's version of each drafted answer, so it can sit next to an answer the client had already written.
+  suggestions?: { values: Record<string, unknown>; offers: WebsiteOffer[]; customerType: string | null } | null;
+};
 export const priorityPersonas = (d: Pick<Discovery, 'personas'>) => d.personas.filter((p) => p.is_priority);
 
 export const findAnswer = (d: Pick<Discovery, 'answers'>, questionId: string, offerId: string | null, personaId: string | null = null) =>

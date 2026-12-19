@@ -100,7 +100,7 @@ function ConnectionFlow({ s, editHref }: { s: Summary; editHref: ((key: string) 
     },
     { label: company ? 'How it helps' : 'Intended benefit', value: benefits, chapter: 'solution' },
     { label: 'What success looks like', value: first(s.success), chapter: 'success' },
-    { label: 'If nothing changes', value: first(s.consequences), chapter: 'nothing_changes' },
+    { label: 'If nothing changes', value: first(s.consequences), chapter: 'problems' },
   ];
   const gaps = nodes.filter((n) => !n.value).length;
   return (

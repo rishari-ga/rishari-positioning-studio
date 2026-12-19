@@ -10,7 +10,7 @@ import { ReviewPage, DonePage } from './ReviewPage';
 import { ConnectionsPage } from './Connections';
 import { RecapPage } from './Recap';
 
-type Patch = { questionId: string; offerId: string | null; personaId: string | null; revision: number; value: unknown; status: string; contextNote: string | null; evidenceStatus: string | null; reusedFromKey: string | null };
+type Patch = { questionId: string; offerId: string | null; personaId: string | null; revision: number; value: unknown; status: string; contextNote: string | null; evidenceStatus: string | null; evidenceSources?: string[]; reusedFromKey: string | null };
 // listBase: where list editors (products, personas, customer types, connections) save. Clients use the
 // project route; the admin answers editor points it at the admin route.
 type Ctx = { d: Discovery; reload: () => Promise<void>; patchAnswer: (p: Patch) => void; listBase?: string };
@@ -40,7 +40,7 @@ export function ProjectRoutes() {
       return {
         ...cur,
         answers: [...others, { question_id: p.questionId, offer_id: p.offerId, persona_id: p.personaId, value: p.value, status: p.status as never, context_note: p.contextNote,
-          evidence_status: p.evidenceStatus, reused_from_key: p.reusedFromKey, revision: p.revision }],
+          evidence_status: p.evidenceStatus, evidence_sources: p.evidenceSources ?? [], reused_from_key: p.reusedFromKey, revision: p.revision }],
         clarifications: p.status === 'empty' ? cur.clarifications : cur.clarifications.filter((c) => !(c.question_key === cur.modules.flatMap((m) => m.questions).find((q) => q.id === p.questionId)?.key && (c.offer_id ?? null) === p.offerId && (c.persona_id ?? null) === p.personaId)),
       };
     });

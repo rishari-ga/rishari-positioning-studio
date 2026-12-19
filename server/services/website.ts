@@ -1,6 +1,6 @@
 // Website drafts (intake review, Dec 2026). The client asks us to read their own website; we draft a few factual
 // answers they then check: what the company does, the basics, products and services, the customer company type,
-// and a few lines that show how they sound. Drafts only fill answers that are still empty, never overwrite the
+// how working with them goes, the support and proof they offer, their next step, and a few lines that show how they sound. Drafts only fill answers that are still empty, never overwrite the
 // client's own words, and are marked so the client and Rishari both know where the wording started.
 import { pool, tx } from '../db/pool.js';
 import type { CurrentUser } from '../auth/identity.js';
@@ -12,6 +12,7 @@ import { clientMaterial } from '../ai/standard.js';
 import { normalizeSiteUrl, readSite, SiteError } from '../ai/site.js';
 import { WEBSITE_SOURCE } from '../../shared/content.js';
 import * as P from '../ai/prompts.js';
+import { focusOffers } from './intake.js';
 import type { z } from 'zod';
 
 type Draft = z.infer<typeof P.websiteDraftSchema>;
@@ -61,50 +62,59 @@ export async function draftFromWebsite(user: CurrentUser, projectId: string) {
     });
     // Voice lines must appear on the site word for word; anything the model reworded is dropped.
     const draft: Draft = { ...r.output, quotes: r.output.quotes.filter((q) => !r.unverifiedQuotes.includes(q)) };
-    const drafted = await applyDraft(user, projectId, draft, url);
+    const { drafted, kept } = await applyDraft(user, projectId, draft, url);
     await pool.query(
-      `UPDATE website_prefills SET status='done', pages=$2, draft=$3, drafted=$4, generation_job_id=$5, applied_at=now(), message=NULL, updated_at=now() WHERE project_id=$1`,
-      [projectId, JSON.stringify(site.pages), JSON.stringify(draft), JSON.stringify(drafted), r.jobId]);
-    await audit({ projectId, actorId: user.id, action: 'website.drafted', detail: { pages: site.pages.length, drafted } });
+      `UPDATE website_prefills SET status='done', pages=$2, draft=$3, drafted=$4, kept=$5, generation_job_id=$6, applied_at=now(), message=NULL, updated_at=now() WHERE project_id=$1`,
+      [projectId, JSON.stringify(site.pages), JSON.stringify(draft), JSON.stringify(drafted), JSON.stringify(kept), r.jobId]);
+    await audit({ projectId, actorId: user.id, action: 'website.drafted', detail: { pages: site.pages.length, drafted, kept } });
   } catch (e) {
     const message = e instanceof HttpError ? e.message : "Drafting from your website didn't work this time. You can type your answers instead.";
     await pool.query(`UPDATE website_prefills SET status='failed', message=$2, updated_at=now() WHERE project_id=$1`, [projectId, message]);
     throw e instanceof HttpError ? e : new HttpError(502, 'website_failed', message);
   }
-  return (await pool.query('SELECT url, status, applied_at, drafted, pages, message FROM website_prefills WHERE project_id=$1', [projectId])).rows[0];
+  return (await pool.query('SELECT url, status, applied_at, drafted, kept, pages, message FROM website_prefills WHERE project_id=$1', [projectId])).rows[0];
 }
 
-// Fills only what is still empty. Returns plain labels of what was drafted, for the client's confirmation screen.
-async function applyDraft(user: CurrentUser, projectId: string, d: Draft, url: URL): Promise<string[]> {
-  const drafted: string[] = [];
+// One place that says which answer each part of the draft goes to. Used to fill empty answers and, where the client
+// already answered, to show the website's version next to their answer so they can use it or copy from it.
+export function draftAnswers(d: Partial<Draft>, host: string): { key: string; value: unknown; label: string }[] {
+  const quotes = d.quotes ?? [];
+  const voice = quotes.length ? `A few lines from ${host} that show how we sound today:\n${quotes.map((q) => `"${q.trim()}"`).join('\n')}\n\nDoes this sound like you? Keep it, change it, or tell us how you want to sound instead.` : '';
+  const t = (v: string | undefined) => (v ?? '').trim();
+  return [
+    { key: 'm1_company', value: t(d.companyName), label: 'Company name' },
+    { key: 'm1_markets', value: t(d.markets), label: 'Markets you serve' },
+    { key: 'm1_model', value: d.businessModel ?? [], label: 'Business model' },
+    { key: 'm1_what', value: t(d.whatWeDo), label: 'What your company does' },
+    { key: 'pl_steps', value: t(d.howItWorks), label: 'How working with you goes' },
+    { key: 'pl_confidence', value: t(d.support), label: 'Support you offer' },
+    { key: 'n_action_ready', value: t(d.nextStep), label: 'What someone does when they are ready' },
+    { key: 'n_guide_credibility', value: t(d.proof), label: 'Proof you can show' },
+    { key: 'm9_categories', value: d.proofTypes ?? [], label: 'What you have today' },
+    { key: 'm10_right', value: voice, label: 'Examples of how you sound' },
+  ].filter((x) => (Array.isArray(x.value) ? x.value.length : x.value));
+}
+
+// What the discovery screens need to offer the website's version next to an answer the client already wrote.
+export function websiteSuggestions(row: { url: string; draft: Partial<Draft> | null } | null | undefined) {
+  if (!row?.draft) return null;
+  const host = new URL(row.url).hostname.replace(/^www\./, '');
+  return {
+    values: Object.fromEntries(draftAnswers(row.draft, host).map((x) => [x.key, x.value])),
+    offers: (row.draft.offers ?? []).filter((o) => o.name.trim()).map((o) => ({ name: o.name.trim(), description: o.description.trim(), intendedCustomer: o.intendedCustomer.trim(), availability: o.availability === 'unknown' ? null : o.availability, pricingApproach: o.pricingApproach.trim() })),
+    customerType: (row.draft.customerType ?? '').trim() || null,
+  };
+}
+
+// Fills only what is still empty. Returns plain labels of what was drafted, and of what the client had already
+// answered (kept as they wrote it), for the confirmation on the website screen.
+async function applyDraft(user: CurrentUser, projectId: string, d: Draft, url: URL): Promise<{ drafted: string[]; kept: string[] }> {
+  const drafted: string[] = [], kept: string[] = [];
   const host = url.hostname.replace(/^www\./, '');
-  const voice = d.quotes.length ? `A few lines from ${host} that show how we sound today:\n${d.quotes.map((q) => `"${q.trim()}"`).join('\n')}\n\nDoes this sound like you? Keep it, change it, or tell us how you want to sound instead.` : '';
-  const answers: [string, unknown, string][] = [
-    ['m1_company', d.companyName.trim(), 'Company name'],
-    ['m1_markets', d.markets.trim(), 'Markets you serve'],
-    ['m1_model', d.businessModel, 'Business model'],
-    ['m1_what', d.whatWeDo.trim(), 'What your company does'],
-    ['m10_right', voice, 'Examples of how you sound'],
-  ];
   await tx(async (c) => {
-    for (const [key, value, label] of answers) {
-      if (Array.isArray(value) ? !value.length : !value) continue;
-      const q = (await c.query(`SELECT q.id, q.current_version FROM questions q JOIN question_modules m ON m.id=q.module_id WHERE q.key=$1 AND q.active AND m.active`, [key])).rows[0];
-      if (!q) continue;
-      const existing = (await c.query(`SELECT id, status FROM answers WHERE project_id=$1 AND question_id=$2 AND offer_id IS NULL AND persona_id IS NULL FOR UPDATE`, [projectId, q.id])).rows[0];
-      if (existing && existing.status !== 'empty') continue; // never overwrite the client's own answer
-      const params = [JSON.stringify(value), 'answered', WEBSITE_SOURCE];
-      const saved = existing
-        ? (await c.query(`UPDATE answers SET value=$2, status=$3, reused_from_key=$4, revision=revision+1, question_version=$5, updated_by=$6, updated_at=now() WHERE id=$1 RETURNING id, revision`,
-            [existing.id, ...params, q.current_version, user.id])).rows[0]
-        : (await c.query(`INSERT INTO answers(project_id, question_id, offer_id, persona_id, question_version, value, status, reused_from_key, revision, updated_by)
-             VALUES ($1,$2,NULL,NULL,$3,$4,$5,$6,1,$7) RETURNING id, revision`, [projectId, q.id, q.current_version, ...params, user.id])).rows[0];
-      await c.query(`INSERT INTO answer_revisions(answer_id, project_id, offer_id, persona_id, revision, value, status, reused_from_key, created_by) VALUES ($1,$2,NULL,NULL,$3,$4,$5,$6,$7)`,
-        [saved.id, projectId, saved.revision, ...params, user.id]);
-      drafted.push(label);
-    }
-    // Products and services: only when the client hasn't listed any yet.
-    const offerCount = (await c.query('SELECT count(*)::int AS n FROM offers WHERE project_id=$1 AND deleted_at IS NULL', [projectId])).rows[0].n;
+    // Products and services first: the ready-now step is asked for each focus product, so they need to exist.
+    const offerNames: string[] = (await c.query('SELECT lower(trim(name)) AS n FROM offers WHERE project_id=$1 AND deleted_at IS NULL', [projectId])).rows.map((r) => r.n);
+    const offerCount = offerNames.length;
     const offers = d.offers.filter((o) => o.name.trim());
     if (!offerCount && offers.length) {
       for (const [i, o] of offers.entries()) {
@@ -112,12 +122,39 @@ async function applyDraft(user: CurrentUser, projectId: string, d: Draft, url: U
           [projectId, o.name.trim(), o.description.trim() || null, o.intendedCustomer.trim() || null, o.availability === 'unknown' ? null : o.availability, o.pricingApproach.trim() || null, i, WEBSITE_SOURCE]);
       }
       drafted.push(`${offers.length} product${offers.length === 1 ? '' : 's'} or service${offers.length === 1 ? '' : 's'}`);
-    }
-    const groupCount = (await c.query('SELECT count(*)::int AS n FROM customer_groups WHERE project_id=$1 AND deleted_at IS NULL', [projectId])).rows[0].n;
+    } else if (offers.some((o) => !offerNames.includes(o.name.trim().toLowerCase()))) kept.push('Products and services'); // the rest show as suggestions
+    const groupNames: string[] = (await c.query('SELECT lower(trim(name)) AS n FROM customer_groups WHERE project_id=$1 AND deleted_at IS NULL', [projectId])).rows.map((r) => r.n);
+    const groupCount = groupNames.length;
     if (!groupCount && d.customerType.trim()) {
       await c.query(`INSERT INTO customer_groups(project_id, name, is_priority, sort_order, created_by, source) VALUES ($1,$2,true,0,$3,$4)`, [projectId, d.customerType.trim(), user.id, WEBSITE_SOURCE]);
       drafted.push('Type of customer company');
+    } else if (d.customerType.trim() && !groupNames.includes(d.customerType.trim().toLowerCase())) kept.push('Type of customer company');
+    const focus = await focusOffers(projectId, c);
+    for (const { key, value, label } of draftAnswers(d, host)) {
+      const q = (await c.query(`SELECT q.id, q.current_version, qv.per_offer FROM questions q JOIN question_modules m ON m.id=q.module_id
+        JOIN question_versions qv ON qv.question_id=q.id AND qv.version=q.current_version WHERE q.key=$1 AND q.active AND m.active`, [key])).rows[0];
+      if (!q) continue;
+      let filled = false, skipped = false;
+      for (const offerId of q.per_offer && focus.length ? focus.map((o) => o.id) : [null]) {
+        const existing = (await c.query(`SELECT id, status, value, reused_from_key FROM answers WHERE project_id=$1 AND question_id=$2 AND offer_id IS NOT DISTINCT FROM $3 AND persona_id IS NULL FOR UPDATE`, [projectId, q.id, offerId])).rows[0];
+        if (existing && existing.status !== 'empty') {
+          // A draft from an earlier run that nobody changed is simply still there; anything else is the client's answer, kept as is.
+          const unchangedDraft = existing.reused_from_key === WEBSITE_SOURCE && JSON.stringify(existing.value) === JSON.stringify(value);
+          if (!unchangedDraft) skipped = true;
+          continue; // never overwrite the client's own answer
+        }
+        const params = [JSON.stringify(value), 'answered', WEBSITE_SOURCE];
+        const saved = existing
+          ? (await c.query(`UPDATE answers SET value=$2, status=$3, reused_from_key=$4, revision=revision+1, question_version=$5, updated_by=$6, updated_at=now() WHERE id=$1 RETURNING id, revision`,
+              [existing.id, ...params, q.current_version, user.id])).rows[0]
+          : (await c.query(`INSERT INTO answers(project_id, question_id, offer_id, persona_id, question_version, value, status, reused_from_key, revision, updated_by)
+               VALUES ($1,$2,$3,NULL,$4,$5,$6,$7,1,$8) RETURNING id, revision`, [projectId, q.id, offerId, q.current_version, ...params, user.id])).rows[0];
+        await c.query(`INSERT INTO answer_revisions(answer_id, project_id, offer_id, persona_id, revision, value, status, reused_from_key, created_by) VALUES ($1,$2,$3,NULL,$4,$5,$6,$7,$8)`,
+          [saved.id, projectId, offerId, saved.revision, ...params, user.id]);
+        filled = true;
+      }
+      if (filled) drafted.push(label); else if (skipped) kept.push(label);
     }
   });
-  return drafted;
+  return { drafted, kept };
 }

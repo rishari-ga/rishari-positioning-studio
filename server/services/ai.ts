@@ -8,6 +8,7 @@ import { audit } from './audit.js';
 import { requireAdmin, requireClientMember, requireProjectAccess } from './permissions.js';
 import { buildIntakeContent, loadQuestionnaire, focusOffers } from './intake.js';
 import { approvedSourceForGeneration } from './narrative.js';
+import { listAgenda, listClientRequests } from './agenda.js';
 import { runAi, aiStatus, fingerprint, usage, listJobs } from '../ai/run.js';
 import { clientMaterial } from '../ai/standard.js';
 import { materialText, allKeys, allAnswerText, valueText } from '../ai/material.js';
@@ -216,13 +217,15 @@ export async function generateBriefing(admin: CurrentUser, projectId: string) {
   const snap = await latestSnapshot(projectId);
   const flags = (await pool.query(`SELECT issue, noticed, decision FROM flags WHERE project_id=$1 AND (decision IS NULL OR decision NOT IN ('dismissed','resolved'))`, [projectId])).rows;
   const notes = (await pool.query(`SELECT note_type, body FROM review_notes WHERE project_id=$1 ORDER BY created_at`, [projectId])).rows;
+  const agenda = (await listAgenda(projectId)).filter((a) => a.status === 'open');
   const material = materialText(snap.content, { company: p.label });
   const input = [
     clientMaterial(material),
+    `Rishari's call agenda. The strategist already chose these; they appear above your briefing as written. Do not repeat them as priorities; suggest only other topics:\n${agenda.map((a) => `- ${a.title}${a.detail ? `: ${a.detail}` : ''}`).join('\n') || '- None'}`,
     `Open review flags:\n${flags.map((f) => `- ${f.issue}: ${f.noticed}${f.decision ? ` (${f.decision})` : ''}`).join('\n') || '- None'}`,
     `Reviewer notes (Rishari's, not the client's):\n${notes.map((n) => `- [${n.note_type}] ${n.body}`).join('\n') || '- None'}`,
   ].join('\n\n');
-  const r = await runAi({ projectId, task: 'briefing', prompt: P.BRIEFING, input, schema: P.briefingSchema, source: { material, flags, notes }, quoteSource: allAnswerText(snap.content), snapshotId: snap.id, userId: admin.id, reuse: false });
+  const r = await runAi({ projectId, task: 'briefing', prompt: P.BRIEFING, input, schema: P.briefingSchema, source: { material, flags, notes, agenda: agenda.map((a) => a.title) }, quoteSource: allAnswerText(snap.content), snapshotId: snap.id, userId: admin.id, reuse: false });
   const keys = allKeys(snap.content);
   // Keep only quotes found verbatim in the client's answers, and only real answer keys.
   const out = {
@@ -243,7 +246,12 @@ export async function getBriefing(admin: CurrentUser, projectId: string) {
     `SELECT b.id, b.content, b.created_at, b.updated_at, b.edited_by, s.version AS source_version,
             (SELECT max(version) FROM source_snapshots x WHERE x.project_id=b.project_id AND x.kind='client_intake') AS latest_version
      FROM briefings b JOIN source_snapshots s ON s.id=b.source_snapshot_id WHERE b.project_id=$1 ORDER BY b.created_at DESC LIMIT 1`, [projectId])).rows[0];
-  return b ?? null;
+  if (!b) return null;
+  // The AI part is a snapshot. Say so when flags, notes, or the agenda changed after it was prepared.
+  const changed = (await pool.query(
+    `SELECT GREATEST((SELECT max(decided_at) FROM flags WHERE project_id=$1), (SELECT max(updated_at) FROM review_notes WHERE project_id=$1),
+                     (SELECT max(updated_at) FROM agenda_items WHERE project_id=$1)) AS t`, [projectId])).rows[0].t as Date | null;
+  return { ...b, changed_since: !!changed && new Date(changed) > new Date(b.created_at) };
 }
 
 export const briefingEdit = z.object({ content: P.briefingSchema });
@@ -261,12 +269,22 @@ async function approvedSource(projectId: string) {
   const a = await approvedSourceForGeneration(projectId);
   if (!a) throw new HttpError(409, 'source_not_approved', 'Approve the source on the Source approval tab first.');
   const ap = (await pool.query('SELECT accepted_assumptions FROM approvals WHERE id=$1', [a.approval_id])).rows[0];
-  return { ...a, content: a.content as Content, assumptions: (ap?.accepted_assumptions ?? []) as { text: string }[] };
+  return { ...a, content: a.content as Content, assumptions: (ap?.accepted_assumptions ?? []) as { text: string }[], open: await openQuestions(projectId) };
 }
 
-function strategyInput(label: string, src: { version: number; content: Content; assumptions: { text: string }[] }) {
+function strategyInput(label: string, src: { version: number; content: Content; assumptions: { text: string }[]; open?: string[] }) {
   const brief = buildSourceBrief(src.content, { company: label, version: src.version, assumptions: src.assumptions });
-  return `Approved source brief (version ${src.version}):\n${clientMaterial(brief)}\n\nAll approved answers:\n${clientMaterial(materialText(src.content, { company: label }))}`;
+  const open = src.open?.length ? `\n\nStill open (on the call agenda or waiting on the client). Treat these as unresolved. Do not present them as settled:\n${src.open.map((o) => `- ${o}`).join('\n')}` : '';
+  return `Approved source brief (version ${src.version}):\n${clientMaterial(brief)}\n\nAll approved answers:\n${clientMaterial(materialText(src.content, { company: label }))}${open}`;
+}
+
+// Agenda items and client requests that are still open, so strategy never treats them as answered.
+async function openQuestions(projectId: string) {
+  const [agenda, requests] = await Promise.all([listAgenda(projectId), listClientRequests(projectId)]);
+  return [
+    ...agenda.filter((a) => a.status === 'open').map((a) => `Call agenda: ${a.title}${a.detail ? ` (${a.detail})` : ''}`),
+    ...requests.filter((r) => r.status === 'open').map((r) => `Asked the client: ${r.question}`),
+  ];
 }
 
 export async function generateOptions(admin: CurrentUser, projectId: string) {
@@ -299,8 +317,10 @@ export async function strategyState(admin: CurrentUser, projectId: string) {
   const sections = version ? (await pool.query(
     `SELECT id, key, content, locked, model, review, position, updated_at, edited_by IS NOT NULL AS edited FROM strategy_sections WHERE strategy_version_id=$1 ORDER BY position`, [version.id])).rows : [];
   const versions = (await pool.query('SELECT version, status, created_at FROM strategy_versions WHERE project_id=$1 ORDER BY version DESC', [projectId])).rows;
+  const assumptions = src ? ((await pool.query('SELECT accepted_assumptions FROM approvals WHERE id=$1', [src.approval_id])).rows[0]?.accepted_assumptions ?? []) as { text: string }[] : [];
   return {
     sourceApproved: src ? { version: src.version } : null,
+    carried: { open: await openQuestions(projectId), assumptions: assumptions.map((a) => a.text) },
     options, direction, version, sections, versions,
     directionCurrent: !!(direction && !direction.stale && src && options.find((o) => o.id === direction.option_id)?.source_version === src.version),
   };

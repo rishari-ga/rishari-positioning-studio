@@ -4,13 +4,14 @@ import { api } from '../api';
 import type { Summary } from '../api';
 import { SummaryCard } from '../client/Connections';
 import { EVIDENCE_OPTIONS } from '@shared/narrative';
+import { ItemActions, ClientRequests, OpenItemsList } from './Review';
+import type { ItemDecision, ClientRequest, OpenItems } from './Review';
 
-type Field = { key: string; label: string; important: boolean; optional: boolean; status: string; reason: string; overridden: boolean; questionKey: string | null; prompt: string | null; value: unknown; evidenceStatus: string | null };
+type Field = { key: string; label: string; important: boolean; optional: boolean; status: string; reason: string; overridden: boolean; questionKey: string | null; prompt: string | null; value: unknown; evidenceStatus: string | null; itemKey?: string; decision?: string | null };
 type Scope = { offer: { id: string; name: string; availability: string | null } | null; persona: { id: string; name: string } | null; fields: Field[] };
 type Section = { key: string; title: string; scope: 'company' | 'persona' | 'offer'; scopes: Scope[] };
 const scopeKey = (sc: Scope) => sc.persona?.id ?? sc.offer?.id ?? 'company';
 const ScopeLabel = ({ sc }: { sc: Scope }) => (sc.persona ? <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Persona: {sc.persona.name}</p> : sc.offer ? <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>{sc.offer.name}{sc.offer.availability === 'planned' ? ' (planned)' : ''}</p> : null);
-type Clar = { id: string; question_key: string; offer_id: string | null; persona_id: string | null; note: string | null; status: string; created_at: string };
 
 const STATUS: Record<string, string> = {
   not_asked: 'Not asked', captured: 'Captured', needs_clarification: 'Needs clarification', hypothesis: 'Hypothesis to test', not_applicable: 'Not applicable',
@@ -21,64 +22,61 @@ const excerpt = (v: unknown) => {
   return t.length > 160 ? `${t.slice(0, 160)}...` : t;
 };
 
-// Coverage by narrative element and offer (Section 14). No scores: each field has a plain status.
+// Coverage (Section 14): what the discovery captured, and one clear choice for each gap. No scores.
+const GAP = (f: Field) => f.status !== 'captured' && f.status !== 'not_applicable';
 export function NarrativeTab() {
   const { pid } = useParams();
-  const [data, setData] = useState<{ coverage: Section[]; clarifications: Clar[] } | null>(null);
-  const [msg, setMsg] = useState('');
-  const load = useCallback(() => api<{ coverage: Section[]; clarifications: Clar[] }>(`/api/admin/projects/${pid}/narrative`).then(setData), [pid]);
+  const [data, setData] = useState<{ coverage: Section[]; clarifications: ClientRequest[] } | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const load = useCallback(() => api<{ coverage: Section[]; clarifications: ClientRequest[] }>(`/api/admin/projects/${pid}/narrative`).then(setData), [pid]);
   useEffect(() => { load(); }, [load]);
   if (!data) return <p className="muted">Loading...</p>;
-  const open = data.clarifications.filter((c) => c.status === 'open');
+  const all = data.coverage.flatMap((s) => s.scopes.flatMap((sc) => sc.fields));
+  const gaps = all.filter(GAP);
+  const undecided = gaps.filter((f) => !f.decision).length;
+  const visible = (f: Field) => showAll || GAP(f) || !!f.decision;
   return (
     <>
-      <p className="muted small">What the discovery has captured for the customer company, each priority persona, and each focus offer. Missing customer proof is not an error. Ask the client only for what you need; nothing is sent until you share the link yourself.</p>
-      {msg && <p className="ok" role="status">{msg}</p>}
-      {open.length > 0 && (
-        <section className="card">
-          <h2 style={{ marginTop: 0 }}>Open requests to the client ({open.length})</h2>
-          <ul className="squares">{open.map((c) => (
-            <li key={c.id}>{c.question_key}{c.note ? `: ${c.note}` : ''} <button className="link small" onClick={async () => { await api(`/api/admin/projects/${pid}/clarifications/${c.id}/withdraw`, { method: 'POST' }); load(); }}>Withdraw</button></li>
-          ))}</ul>
-          <p className="small muted" style={{ marginBottom: 0 }}>The client sees these at the top of their discovery. Let them know there's something to answer.</p>
-        </section>
-      )}
-      {data.coverage.map((sec) => (
-        <section key={sec.key} className="card">
-          <h2 style={{ marginTop: 0 }}>{sec.title}</h2>
-          {sec.scopes.length === 0 && <p className="muted small">No priority personas yet.</p>}
-          {sec.scopes.map((sc) => (
-            <div key={scopeKey(sc)} style={{ marginBottom: '1rem' }}>
-              <ScopeLabel sc={sc} />
-              <table className="stack">
-                <thead><tr><th style={{ width: '24%' }}>Element</th><th style={{ width: '18%' }}>Status</th><th>What we have</th><th style={{ width: '22%' }}>Action</th></tr></thead>
-                <tbody>{sc.fields.map((f) => (
-                  <tr key={f.key}>
-                    <td data-label="Element" className="stack-head">{f.label}{f.important && <span className="tag">Key</span>}{f.optional && <span className="tag">Optional</span>}</td>
-                    <td data-label="Status"><strong>{STATUS[f.status]}</strong><div className="small muted">{f.reason}</div></td>
-                    <td data-label="What we have" className="small">{excerpt(f.value) || <span className="muted">Nothing yet.</span>}{f.evidenceStatus && <div><span className="tag">{evidence(f.evidenceStatus)}</span></div>}</td>
-                    <td data-label="Action">
-                      <label className="sr-only" htmlFor={`ov-${f.key}-${scopeKey(sc)}`}>Set status for {f.label}</label>
-                      <select id={`ov-${f.key}-${scopeKey(sc)}`} value={f.overridden ? f.status : ''} style={{ fontSize: '0.85rem', padding: '0.35rem' }} onChange={async (e) => {
-                        await api(`/api/admin/projects/${pid}/coverage`, { method: 'PUT', json: { fieldKey: f.key, offerId: sc.offer?.id ?? null, personaId: sc.persona?.id ?? null, status: e.target.value || null } }); load();
-                      }}>
-                        <option value="">Automatic</option>
-                        {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                      </select>
-                      {f.questionKey && f.status !== 'captured' && f.status !== 'not_applicable' && (
-                        <button className="link small" style={{ display: 'block', marginTop: '0.4rem' }} onClick={async () => {
-                          await api(`/api/admin/projects/${pid}/clarifications`, { method: 'POST', json: { questionKey: f.questionKey, offerId: sc.offer?.id ?? null, personaId: sc.persona?.id ?? null } });
-                          setMsg(`Added "${f.label}" to the client's requests.`); load();
-                        }}>Ask the client</button>
-                      )}
-                    </td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          ))}
-        </section>
-      ))}
+      <p className="muted small">The parts of the buyer story discovery is meant to capture. For each gap, choose what happens next: discuss it on the call, ask the client, accept it as an assumption, or mark it not needed. Missing customer proof is not an error.</p>
+      <div className="summary-bar">
+        <span><strong>{undecided}</strong> gap{undecided === 1 ? '' : 's'} need a decision</span>
+        <span><strong>{all.filter((f) => f.decision === 'agenda').length}</strong> on the call agenda</span>
+        <span><strong>{all.filter((f) => f.decision === 'ask').length}</strong> asked the client</span>
+        <label className="toggle small"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show covered items too</label>
+      </div>
+      <ClientRequests pid={pid!} requests={data.clarifications} onChange={load} compact />
+      {data.coverage.map((sec) => {
+        const scopes = sec.scopes.filter((sc) => sc.fields.some(visible));
+        if (!showAll && scopes.length === 0) return null;
+        return (
+          <section key={sec.key} className="card">
+            <h2 style={{ marginTop: 0 }}>{sec.title}</h2>
+            {sec.scopes.length === 0 && <p className="muted small">No priority personas yet.</p>}
+            {scopes.map((sc) => (
+              <div key={scopeKey(sc)} style={{ marginBottom: '1rem' }}>
+                <ScopeLabel sc={sc} />
+                <table className="stack coverage">
+                  <thead><tr><th style={{ width: '22%' }}>Element</th><th style={{ width: '16%' }}>Status</th><th>What we have</th><th style={{ width: '34%' }}>What happens next</th></tr></thead>
+                  <tbody>{sc.fields.filter(visible).map((f) => (
+                    <tr key={f.key}>
+                      <td data-label="Element" className="stack-head">{f.label}{f.important && <span className="tag">Key</span>}{f.optional && <span className="tag">Optional</span>}</td>
+                      <td data-label="Status"><strong>{STATUS[f.status]}</strong><div className="small muted">{f.reason}</div></td>
+                      <td data-label="What we have" className="small">{excerpt(f.value) || <span className="muted">Nothing yet.</span>}{f.evidenceStatus && <div><span className="tag">{evidence(f.evidenceStatus)}</span></div>}</td>
+                      <td data-label="What happens next">
+                        {GAP(f) || f.decision ? (
+                          <ItemActions decision={(f.decision as ItemDecision) ?? null} canAsk={!!f.questionKey} pid={pid!} extra="covered" compact label={f.label}
+                            onAction={async (a) => { await api(`/api/admin/projects/${pid}/coverage/action`, { method: 'POST', json: { fieldKey: f.key, offerId: sc.offer?.id ?? null, personaId: sc.persona?.id ?? null, action: a } }); await load(); }} />
+                        ) : <span className="small muted">Nothing needed.</span>}
+                      </td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            ))}
+          </section>
+        );
+      })}
+      {!showAll && gaps.length === 0 && <p className="muted">No gaps. Every element is captured or not needed.</p>}
     </>
   );
 }
@@ -87,7 +85,33 @@ type Flag = {
   id: string; issue: string; priority: string; source_refs: { questionKey: string; offerId: string | null; prompt: string }[]; noticed: string; suggested_action: string;
   example: string | null; why: string | null; client_question: string | null; decision: string | null; reviewer_note: string | null; offer_name: string | null; persona_name: string | null; check_key: string | null; origin?: 'rule' | 'ai';
 };
-const DECISIONS: [string, string][] = [['accepted', 'Accept'], ['agenda', 'Add to agenda'], ['clarification_requested', 'Request clarification'], ['assumption', 'Mark as assumption'], ['resolved', 'Resolve'], ['dismissed', 'Dismiss']];
+// Flag decisions as stored, mapped to the same four choices Coverage uses.
+const TO_ITEM: Record<string, ItemDecision> = { agenda: 'agenda', clarification_requested: 'ask', assumption: 'assumption', dismissed: 'not_needed', resolved: 'resolved', accepted: 'reviewed' };
+const FROM_ITEM: Record<string, string | null> = { agenda: 'agenda', ask: 'clarification_requested', assumption: 'assumption', not_needed: 'dismissed', resolved: 'resolved', undo: null };
+
+function FlagCard({ f, pid, onChange }: { f: Flag; pid: string; onChange: () => void }) {
+  const decided = !!f.decision;
+  return (
+    <article className={`card flag${decided ? ' decided' : ''}`}>
+      <p className="eyebrow" style={{ marginBottom: '0.3rem' }}>{f.origin === 'ai' ? 'AI review · ' : 'Rule check · '}{f.priority} priority{f.persona_name ? ` · Persona: ${f.persona_name}` : ''}{f.offer_name ? ` · ${f.offer_name}` : ''}</p>
+      <h2 style={{ marginTop: 0 }}>{f.issue}</h2>
+      <p><strong>What we noticed.</strong> {f.noticed}</p>
+      <p><strong>Suggested action.</strong> {f.suggested_action}</p>
+      {f.client_question && <p><strong>Question to ask.</strong> "{f.client_question}"</p>}
+      {(f.example || f.why) && (
+        <details className="small" style={{ marginBottom: '0.75rem' }}>
+          <summary>Why it matters, with an example</summary>
+          {f.why && <p style={{ marginTop: '0.5rem' }}>{f.why}</p>}
+          {f.example && <p><em>Example.</em> {f.example}</p>}
+        </details>
+      )}
+      {f.source_refs.length > 0 && <p className="small muted"><strong>From:</strong> {f.source_refs.map((r) => r.prompt).join(' | ')}</p>}
+      {f.reviewer_note && <p className="small"><strong>Reviewer note:</strong> {f.reviewer_note}</p>}
+      <ItemActions decision={f.decision ? TO_ITEM[f.decision] ?? 'set' : null} canAsk={f.source_refs.some((r) => r.questionKey)} pid={pid} extra="resolved"
+        onAction={async (a) => { await api(`/api/admin/projects/${pid}/flags/${f.id}`, { method: 'PATCH', json: { decision: FROM_ITEM[a] ?? null } }); onChange(); }} />
+    </article>
+  );
+}
 
 export function FlagsTab() {
   const { pid } = useParams();
@@ -96,9 +120,11 @@ export function FlagsTab() {
   const load = useCallback(() => api<Flag[]>(`/api/admin/projects/${pid}/flags`).then(setFlags), [pid]);
   useEffect(() => { load(); }, [load]);
   if (!flags) return <p className="muted">Loading...</p>;
+  const todo = flags.filter((f) => !f.decision);
+  const done = flags.filter((f) => f.decision);
   return (
     <>
-      <p className="muted small">Run the checks after the client submits, or any time you want a fresh look. <strong>Rule checks</strong> follow fixed rules and use no AI. <strong>AI review</strong> reads the latest submitted version for contradictions, vague or unsupported claims, and missing links. Both only point to answers worth a closer look; a strategist decides what each one means.</p>
+      <p className="muted small">Answers worth a closer look. <strong>Rule checks</strong> follow fixed rules. <strong>AI review</strong> reads the latest submitted version for contradictions and vague or unsupported claims. For each flag, choose what happens next.</p>
       <p>
         <button onClick={async () => { setMsg('Running rule checks...'); const r = await api<{ found: number; created: number }>(`/api/admin/projects/${pid}/checks`, { method: 'POST' }); setMsg(`Rule checks found ${r.found} item${r.found === 1 ? '' : 's'}; ${r.created} new.`); load(); }}>Run rule checks</button>{' '}
         <button className="secondary" onClick={async () => {
@@ -108,28 +134,16 @@ export function FlagsTab() {
         }}>Run AI review</button>{' '}
         <span role="status" className="small">{msg}</span>
       </p>
-      {flags.length === 0 && <p className="muted">Nothing flagged. Run a check when they submit.</p>}
-      {flags.map((f) => (
-        <article key={f.id} className="card" style={f.decision === 'dismissed' || f.decision === 'resolved' ? { opacity: 0.6 } : undefined}>
-          <p className="eyebrow" style={{ marginBottom: '0.3rem' }}>{f.origin === 'ai' ? 'AI review · ' : ''}{f.priority} priority{f.persona_name ? ` · Persona: ${f.persona_name}` : ''}{f.offer_name ? ` · ${f.offer_name}` : ''}</p>
-          <h2 style={{ marginTop: 0 }}>{f.issue}{f.decision && <span className="tag">{DECISIONS.find((d) => d[0] === f.decision)?.[1] ?? f.decision}</span>}</h2>
-          <p><strong>What we noticed.</strong> {f.noticed}</p>
-          <p><strong>Suggested action.</strong> {f.suggested_action}</p>
-          {f.example && <p><strong>Example.</strong> {f.example}</p>}
-          {f.why && <p><strong>Why it matters.</strong> {f.why}</p>}
-          {f.client_question && <p><strong>Suggested client question.</strong> "{f.client_question}"</p>}
-          {f.source_refs.length > 0 && <p className="small muted"><strong>Sources:</strong> {f.source_refs.map((r) => r.prompt).join(' | ')}</p>}
-          {f.reviewer_note && <p className="small"><strong>Reviewer note:</strong> {f.reviewer_note}</p>}
-          <div className="alt-actions">
-            {DECISIONS.map(([k, label]) => (
-              <button key={k} className="quiet" aria-pressed={f.decision === k} onClick={async () => {
-                try { await api(`/api/admin/projects/${pid}/flags/${f.id}`, { method: 'PATCH', json: { decision: k } }); setMsg(''); load(); }
-                catch (x) { setMsg((x as Error).message); }
-              }}>{label}</button>
-            ))}
-          </div>
-        </article>
-      ))}
+      {flags.length === 0 && <p className="muted">Nothing flagged yet. Run the checks after the client submits.</p>}
+      {flags.length > 0 && <h2 className="group-head">Needs a decision ({todo.length})</h2>}
+      {flags.length > 0 && todo.length === 0 && <p className="muted">All flags have a decision.</p>}
+      {todo.map((f) => <FlagCard key={f.id} f={f} pid={pid!} onChange={load} />)}
+      {done.length > 0 && (
+        <details className="decided-group">
+          <summary><h2 className="group-head" style={{ display: 'inline' }}>Decided ({done.length})</h2></summary>
+          {done.map((f) => <FlagCard key={f.id} f={f} pid={pid!} onChange={load} />)}
+        </details>
+      )}
     </>
   );
 }
@@ -145,11 +159,11 @@ type Approval = { id: string; target_version: string; stale: boolean; created_at
 // Checkpoint C. Unknown fields don't block approval, but every important assumption must be accepted explicitly.
 export function SourceApprovalTab() {
   const { pid } = useParams();
-  const [data, setData] = useState<{ basis: Basis | null; approvals: Approval[] } | null>(null);
+  const [data, setData] = useState<{ basis: Basis | null; approvals: Approval[]; open: OpenItems } | null>(null);
   const [accepted, setAccepted] = useState<Set<string>>(new Set());
   const [note, setNote] = useState('');
   const [msg, setMsg] = useState('');
-  const load = useCallback(() => api<{ basis: Basis | null; approvals: Approval[] }>(`/api/admin/projects/${pid}/source-approval`).then((r) => { setData(r); setAccepted(new Set()); }), [pid]);
+  const load = useCallback(() => api<{ basis: Basis | null; approvals: Approval[]; open: OpenItems }>(`/api/admin/projects/${pid}/source-approval`).then((r) => { setData(r); setAccepted(new Set()); }), [pid]);
   useEffect(() => { load(); }, [load]);
   if (!data) return <p className="muted">Loading...</p>;
   const { basis, approvals } = data;
@@ -160,32 +174,40 @@ export function SourceApprovalTab() {
     <>
       <p className="muted small">Approving confirms that submitted version {basis.snapshot.version} is the source for strategy work. Drafts will use exactly this version. A newer submission makes this approval stale.</p>
       {current && <p className="ok">Version {basis.snapshot.version} was approved by {current.actor_email} on {new Date(current.created_at).toLocaleString()}.</p>}
-      <h2>How it connects</h2>
-      <p className="muted small">The same summaries the client checked. Missing and uncertain connections are listed first under open assumptions.</p>
-      {basis.connections.map((s) => <SummaryCard key={s.personaId ?? 'company'} s={s} projectId={pid!} />)}
+      <section className="card">
+        <h2 style={{ marginTop: 0 }}>Before you approve</h2>
+        <p className="small muted">Approving doesn't need everything settled. Anything still open is carried into strategy as unresolved, so it is never treated as answered.</p>
+        <OpenItemsList pid={pid!} open={data.open} />
+      </section>
+      <details className="card">
+        <summary><strong>How it connects</strong> <span className="small muted">(the same summaries the client checked)</span></summary>
+        <div style={{ marginTop: '1rem' }}>{basis.connections.map((s) => <SummaryCard key={s.personaId ?? 'company'} s={s} projectId={pid!} />)}</div>
+      </details>
+      <details className="card">
+        <summary><strong>Full coverage list</strong> <span className="small muted">(read only; make changes on Coverage)</span></summary>
+        {basis.coverage.map((sec) => (
+          <div key={sec.key} style={{ marginTop: '1rem' }}>
+            <h3 style={{ marginBottom: '0.4rem' }}>{sec.title}</h3>
+            {sec.scopes.map((sc) => (
+              <div key={scopeKey(sc)}>
+                <ScopeLabel sc={sc} />
+                {sc.fields.map((f) => (
+                  <div className="answer-block" key={f.key}>
+                    <p className="q">{f.label} <span className="tag">{STATUS[f.status]}</span>{f.evidenceStatus && <span className="tag">{evidence(f.evidenceStatus)}</span>}</p>
+                    <p className="a small">{excerpt(f.value) || <span className="muted">{f.reason}</span>}</p>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        ))}
+      </details>
       <SourceBrief pid={pid!} />
-      <h2>Coverage</h2>
-      {basis.coverage.map((sec) => (
-        <section key={sec.key} className="card">
-          <h2 style={{ marginTop: 0 }}>{sec.title}</h2>
-          {sec.scopes.map((sc) => (
-            <div key={scopeKey(sc)}>
-              <ScopeLabel sc={sc} />
-              {sc.fields.map((f) => (
-                <div className="answer-block" key={f.key}>
-                  <p className="q">{f.label} <span className="tag">{STATUS[f.status]}</span>{f.evidenceStatus && <span className="tag">{evidence(f.evidenceStatus)}</span>}</p>
-                  <p className="a small">{excerpt(f.value) || <span className="muted">{f.reason}</span>}</p>
-                </div>
-              ))}
-            </div>
-          ))}
-        </section>
-      ))}
       <section className="card">
         <h2 style={{ marginTop: 0 }}>Open assumptions ({basis.assumptions.length})</h2>
         {basis.assumptions.length === 0 ? <p className="muted">None. Every key element is captured or marked not applicable.</p> : (
           <>
-            <p className="small muted">Accept each one to proceed with it as a stated assumption, or resolve it first (ask the client, or update its flag or coverage).</p>
+            <p className="small muted">Tick each one to approve with it as a stated assumption. To settle one first, go back to Coverage or Flags.</p>
             {basis.assumptions.map((a) => (
               <label key={a.id} className="choice" style={{ marginBottom: '0.6rem' }}>
                 <input type="checkbox" checked={accepted.has(a.id)} onChange={(e) => { const n = new Set(accepted); if (e.target.checked) n.add(a.id); else n.delete(a.id); setAccepted(n); }} />

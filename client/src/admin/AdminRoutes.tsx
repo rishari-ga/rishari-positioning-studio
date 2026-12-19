@@ -6,6 +6,8 @@ import { ModuleAnswers } from '../client/ReviewPage';
 import { NarrativeTab, FlagsTab, SourceApprovalTab, GuidanceEditor, ConnectionsTab } from './Narrative';
 import { BriefingTab, StrategyTab, AiUsage } from './Strategy';
 import { AdminShell } from './Shell';
+import { ClientRequests, OpenItemsList, useClientRequests } from './Review';
+import type { OpenItems, AgendaItem } from './Review';
 import { EditAnswers } from './EditAnswers';
 
 export function AdminRoutes() {
@@ -58,13 +60,13 @@ function ProjectList() {
       <p className="muted">Where each project stands, who's active, and what needs you next.</p>
       {!rows ? <p className="muted">Loading...</p> : rows.length === 0 ? <p className="muted">No projects yet. Start one below.</p> : (
         <table className="stack">
-          <thead><tr><th>Project</th><th>Stage</th><th>Discovery</th><th>Open flags</th><th>Last active</th><th>Client</th></tr></thead>
+          <thead><tr><th>Project</th><th>Stage</th><th>Discovery</th><th>Flags to decide</th><th>Last active</th><th>Client</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.id}>
               <td data-label="Project"><Link className="row-title" to={`/admin/p/${r.id}`}>{r.company_name || r.name}</Link> {r.is_fictional && <span className="fictional">Fictional</span>}</td>
               <td data-label="Stage"><span className="pill">{r.stage}</span></td>
               <td data-label="Discovery"><Meter value={r.core_total ? Math.round((r.core_answered / r.core_total) * 100) : 0} /></td>
-              <td data-label="Open flags">{r.open_flags ? <span className="count">{r.open_flags}</span> : <span className="muted">0</span>}</td>
+              <td data-label="Flags to decide">{r.open_flags ? <span className="count">{r.open_flags}</span> : <span className="muted">0</span>}</td>
               <td data-label="Last active"><LastActive at={r.last_active_at} /></td>
               <td data-label="Client" className="small">{r.client_email ?? <span className="muted">Not invited</span>}</td>
             </tr>
@@ -134,6 +136,7 @@ function OverviewTab({ o, reload }: { o: Overview; reload: () => void }) {
   return (
     <>
       <Dashboard pid={o.project.id} />
+      <OverviewRequests pid={o.project.id} />
       <section className="card">
         <h2>Client</h2>
         {o.client ? <p>{o.client.display_name ? `${o.client.display_name}, ` : ''}{o.client.email}</p> : (
@@ -164,7 +167,14 @@ function OverviewTab({ o, reload }: { o: Overview; reload: () => void }) {
   );
 }
 
+function OverviewRequests({ pid }: { pid: string }) {
+  const { rows, load } = useClientRequests(pid);
+  if (!rows || rows.length === 0) return null;
+  return <ClientRequests pid={pid} requests={rows} onChange={load} />;
+}
+
 type Dash = {
+  open?: OpenItems;
   completion: { answered: number; total: number; pct: number }; coverage: { captured: number; total: number; pct: number };
   flags: { high: number; medium: number; low: number }; lastActive: string | null; ai: { cents: number; capCents: number };
   stages: { key: string; label: string; at: string | null }[];
@@ -177,7 +187,7 @@ function Dashboard({ pid }: { pid: string }) {
   const currentIdx = d.stages.reduce((n, s, i) => (s.at ? i : n), -1);
   const next: Record<string, [string, string]> = {
     invited: ['Wait for the client to start.', ''], started: ['The client is in discovery. Let them work.', ''],
-    submitted: ['Review the flags. Then approve the source.', 'flags'], source: ['Build the positioning options.', 'strategy'],
+    submitted: ['Decide what happens to each gap and flag, hold the call, then approve the source.', 'narrative'], source: ['Build the positioning options.', 'strategy'],
     direction: ['Draft the framework.', 'strategy'], draft: ['Refine the draft.', 'strategy'],
   };
   const step = currentIdx >= 0 ? next[d.stages[currentIdx].key] : ['Invite the client below.', ''];
@@ -186,7 +196,7 @@ function Dashboard({ pid }: { pid: string }) {
       <div className="tiles">
         <div className="tile"><span className="tile-label">Answered</span><span className="tile-num">{d.completion.pct}%</span><Bar value={d.completion.pct} /><span className="tile-sub">{d.completion.answered} of {d.completion.total} <span className="nw">core questions</span></span></div>
         <div className="tile"><span className="tile-label">Coverage</span><span className="tile-num">{d.coverage.pct}%</span><Bar value={d.coverage.pct} /><span className="tile-sub">{d.coverage.captured} of {d.coverage.total} key fields</span></div>
-        <div className="tile"><span className="tile-label">Open flags</span><span className="tile-num">{openFlags}</span><span className="tile-sub"><span className="nw">{d.flags.high} high</span> &middot; <span className="nw">{d.flags.medium} medium</span> &middot; <span className="nw">{d.flags.low} low</span></span></div>
+        <div className="tile"><span className="tile-label">Flags to decide</span><span className="tile-num">{openFlags}</span><span className="tile-sub"><span className="nw">{d.flags.high} high</span> &middot; <span className="nw">{d.flags.medium} medium</span> &middot; <span className="nw">{d.flags.low} low</span></span></div>
         <div className="tile"><span className="tile-label">Client activity</span><span className="tile-num small-num"><LastActive at={d.lastActive} /></span></div>
         <div className="tile"><span className="tile-label">AI spend</span><span className="tile-num">${(d.ai.cents / 100).toFixed(2)}</span><span className="tile-sub">this month, <span className="nw">of ${(d.ai.capCents / 100).toFixed(0)} cap</span></span></div>
       </div>
@@ -202,6 +212,12 @@ function Dashboard({ pid }: { pid: string }) {
         </ol>
         <p className="small" style={{ margin: '1rem 0 0' }}><strong>Next:</strong> {step[1] ? <Link to={`/admin/p/${pid}/${step[1]}`}>{step[0]}</Link> : step[0]}</p>
       </section>
+      {d.open && currentIdx >= 2 && (
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>Still open</h2>
+          <OpenItemsList pid={pid} open={d.open} />
+        </section>
+      )}
     </>
   );
 }
@@ -288,27 +304,36 @@ function AttachmentLink({ pid, id, name }: { pid: string; id: string; name: stri
   }}>{name}</button>;
 }
 
+const AVAIL: Record<string, string> = { available: 'Available now', planned: 'Planned', retired: 'Retired' };
 function OffersTab() {
   const { pid } = useParams();
   const [offers, setOffers] = useState<Offer[] | null>(null);
+  const [msg, setMsg] = useState('');
   const load = useCallback(() => api<Offer[]>(`/api/admin/projects/${pid}/offers`).then(setOffers), [pid]);
   useEffect(() => { load(); }, [load]);
   if (!offers) return <p className="muted">Loading...</p>;
+  const picked = offers.filter((o) => o.in_scope);
   return (
     <>
-      <p className="muted small">The client lists every offer. Only you decide which ones are in scope for strategy work. Adding offers never expands scope on its own.</p>
-      {offers.length === 0 ? <p className="muted">No offers yet.</p> : (
-        <table>
-          <thead><tr><th>Offer</th><th>Status</th><th>Priority</th><th>In scope</th></tr></thead>
+      <p className="muted small">Choose which of the client's products and services this positioning work covers. Coverage, flags, the briefing, and strategy only look at the ones in scope. Set this before you review.</p>
+      {offers.length > 0 && picked.length === 0 && <p className="notice small">Nothing is in scope yet, so the client's top-priority offer ({offers[0].name}) is used for now.</p>}
+      {offers.length === 0 ? <p className="muted">The client hasn't listed any products or services yet.</p> : (
+        <table className="stack">
+          <thead><tr><th style={{ width: '8rem' }}>In scope</th><th>Product or service</th><th>Availability</th><th>Client's priority</th></tr></thead>
           <tbody>{offers.map((o) => (
             <tr key={o.id}>
-              <td><strong>{o.name}</strong>{o.description && <><br /><span className="small">{o.description}</span></>}</td>
-              <td>{o.availability ?? '-'}</td><td>{o.priority ?? '-'}</td>
-              <td><label className="choice"><input type="checkbox" checked={!!o.in_scope} onChange={async (e) => { await api(`/api/admin/projects/${pid}/offers/${o.id}/scope`, { method: 'PUT', json: { inScope: e.target.checked } }); load(); }} /><span className="sr-only">In scope: {o.name}</span></label></td>
+              <td data-label="In scope"><label className="choice"><input type="checkbox" checked={!!o.in_scope} onChange={async (e) => {
+                await api(`/api/admin/projects/${pid}/offers/${o.id}/scope`, { method: 'PUT', json: { inScope: e.target.checked } });
+                setMsg(e.target.checked ? `${o.name} is now in scope.` : `${o.name} is out of scope.`); load();
+              }} /><span>{o.in_scope ? 'Yes' : 'No'}</span><span className="sr-only"> for {o.name}</span></label></td>
+              <td data-label="Product or service" className="stack-head"><strong>{o.name}</strong>{o.description && <><br /><span className="small">{o.description}</span></>}</td>
+              <td data-label="Availability">{o.availability ? AVAIL[o.availability] ?? o.availability : '-'}</td>
+              <td data-label="Client's priority">{o.priority ?? '-'}</td>
             </tr>
           ))}</tbody>
         </table>
       )}
+      <p className="small" role="status">{msg}</p>
     </>
   );
 }
@@ -344,19 +369,25 @@ function NotesTab() {
   const { pid } = useParams();
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [mods, setMods] = useState<Discovery['modules']>([]);
-  const load = useCallback(() => api<Note[]>(`/api/admin/projects/${pid}/notes`).then(setNotes), [pid]);
+  const [onAgenda, setOnAgenda] = useState<Set<string>>(new Set());
+  const load = useCallback(() => Promise.all([
+    api<Note[]>(`/api/admin/projects/${pid}/notes`).then(setNotes),
+    api<{ items: AgendaItem[] }>(`/api/admin/projects/${pid}/agenda`).then((r) => setOnAgenda(new Set(r.items.filter((i) => i.source_type === 'note' && i.status === 'open').map((i) => i.source_key ?? '')))),
+  ]), [pid]);
   useEffect(() => { load(); api<Discovery>(`/api/admin/projects/${pid}/answers`).then((d) => setMods(d.modules)); }, [load, pid]);
   if (!notes) return <p className="muted">Loading...</p>;
   const topic = (n: Note) => n.topic_type === 'module' ? mods.find((m) => m.id === n.topic_id)?.title ?? 'Chapter' : n.topic_type === 'project' ? 'Whole project' : n.topic_type;
   const typeLabel: Record<string, string> = { confirmed: 'Confirmed', interpretation: 'Interpretation', assumption: 'Assumption' };
   return (
     <>
-      <p className="muted small">Private to Rishari reviewers. Clients never see these notes.</p>
+      <p className="muted small">Private to the Rishari team. Clients never see these. The AI briefing reads every note. To make sure one is discussed, add it to the call agenda.</p>
       <NoteForm topicType="project" onAdded={load} />
       {notes.length === 0 ? <p className="muted" style={{ marginTop: '1.5rem' }}>No notes yet.</p> : notes.map((n) => (
         <div className="card" key={n.id} style={{ marginTop: '1rem' }}>
           <p className="small muted">{topic(n)} <span className="tag">{typeLabel[n.note_type]}</span> &middot; {n.author_name ?? n.author_email}, {new Date(n.created_at).toLocaleString()}</p>
-          <p style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>{n.body}</p>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{n.body}</p>
+          {onAgenda.has(n.id) ? <p className="small" style={{ marginBottom: 0 }}><span className="decision-chip">On the call agenda</span> <Link to={`/admin/p/${pid}/briefing`}>See the agenda</Link></p>
+            : <button className="secondary" onClick={async () => { await api(`/api/admin/projects/${pid}/notes/${n.id}/agenda`, { method: 'POST' }); load(); }}>Add to call agenda</button>}
         </div>
       ))}
     </>

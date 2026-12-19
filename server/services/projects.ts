@@ -32,7 +32,7 @@ export async function listProjectsForAdmin(admin: CurrentUser) {
          JOIN question_modules qm ON qm.id=q.module_id WHERE q.active AND qm.active AND qv.kind='core' AND NOT qv.per_offer AND NOT qv.per_persona)::int AS core_total,
       (SELECT count(*) FROM answers a JOIN questions q ON q.id=a.question_id JOIN question_versions qv ON qv.question_id=q.id AND qv.version=q.current_version
          JOIN question_modules qm ON qm.id=q.module_id WHERE a.project_id=p.id AND a.status <> 'empty' AND q.active AND qm.active AND qv.kind='core' AND NOT qv.per_offer AND NOT qv.per_persona)::int AS core_answered,
-      (SELECT count(*) FROM flags f WHERE f.project_id=p.id AND (f.decision IS NULL OR f.decision NOT IN ('dismissed','resolved')))::int AS open_flags,
+      (SELECT count(*) FROM flags f WHERE f.project_id=p.id AND f.decision IS NULL)::int AS open_flags,
       CASE
         WHEN EXISTS (SELECT 1 FROM strategy_versions v WHERE v.project_id=p.id) THEN 'Framework drafted'
         WHEN EXISTS (SELECT 1 FROM approvals a WHERE a.project_id=p.id AND a.approval_type='admin_direction' AND NOT a.stale) THEN 'Direction approved'
@@ -172,7 +172,7 @@ export async function projectDashboard(admin: CurrentUser, projectId: string) {
   const important = cov.flatMap((s) => s.scopes.flatMap((sc) => sc.fields)).filter((f) => f.important);
   const captured = important.filter((f) => f.status === 'captured' || f.status === 'not_applicable').length;
   const flags = (await pool.query(
-    `SELECT priority, count(*)::int AS n FROM flags WHERE project_id=$1 AND (decision IS NULL OR decision NOT IN ('dismissed','resolved')) GROUP BY priority`, [projectId])).rows;
+    `SELECT priority, count(*)::int AS n FROM flags WHERE project_id=$1 AND decision IS NULL GROUP BY priority`, [projectId])).rows;
   const at = async (sql: string) => ((await pool.query(sql, [projectId])).rows[0]?.t as string | null) ?? null;
   const stages = [
     { key: 'invited', label: 'Client invited', at: await at(`SELECT min(created_at) AS t FROM invitations WHERE project_id=$1`) },
@@ -184,7 +184,9 @@ export async function projectDashboard(admin: CurrentUser, projectId: string) {
   ];
   const lastActive = await at(`SELECT max(last_active_at) AS t FROM project_memberships WHERE project_id=$1`);
   const u = await usage(projectId);
+  const { openItems } = await import('./agenda.js');
   return {
+    open: await openItems(projectId),
     completion: { answered, total: core.length, pct: core.length ? Math.round((answered / core.length) * 100) : 0 },
     coverage: { captured, total: important.length, pct: important.length ? Math.round((captured / important.length) * 100) : 0 },
     flags: { high: flags.find((f) => f.priority === 'high')?.n ?? 0, medium: flags.find((f) => f.priority === 'medium')?.n ?? 0, low: flags.find((f) => f.priority === 'low')?.n ?? 0 },

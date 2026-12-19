@@ -689,9 +689,17 @@ Each flag includes:
 - Suggested client question.
 - Reviewer decision.
 
-Actions:
-Accept, dismiss, add to agenda, request clarification,
-mark assumption, resolve.
+Actions (the same four choices for every flag and every coverage gap,
+so an item is only ever in one place):
+- Discuss on the call: adds it to the call agenda.
+- Ask the client: adds its question to the top of the client's
+  discovery. The app does not email the client; Rishari copies a
+  ready-made message and sends it.
+- Accept as assumption: carried into source approval and strategy.
+- Not needed: set aside.
+After a choice, show what happened and where the item went, with
+Change and Undo. Flags can also be marked resolved. Coverage gaps can
+also be marked covered. Coverage shows only gaps by default.
 
 Seed an editable guidance library for:
 - Broad audience.
@@ -732,6 +740,13 @@ Flag unsupported claims, not missing testimonials.
 13. CALL BRIEFING AND REVIEW NOTES
 ==================================================
 
+Call agenda (admin-only, no AI):
+- Every item marked "Discuss on the call" from coverage or flags,
+  notes added to the agenda, and topics typed directly.
+- Always current. Shown at the top of the briefing page.
+- Reorder, mark covered on the call, reopen, or remove. Removing a
+  flag's agenda item returns the flag to "needs a decision."
+
 Generate an admin-only briefing:
 - Business snapshot.
 - In-scope offers.
@@ -740,10 +755,18 @@ Generate an admin-only briefing:
 - Evidence and limitations.
 - Contradictions.
 - Open decisions.
-- Up to five priority discussion items.
+- Up to five other discussion items, beyond the call agenda.
 - Source links.
 
+The AI receives the call agenda and does not repeat it.
 Allow editing and reordering.
+Show that the briefing is out of date when flags, notes, or the agenda
+change after it was prepared.
+
+Strategy generation receives open agenda items and unanswered client
+requests, marked as unresolved, alongside the approved source and its
+accepted assumptions. Source approval shows how many flags, agenda
+items, and client requests are still open, without blocking approval.
 
 Review notes:
 - Attach to topics.

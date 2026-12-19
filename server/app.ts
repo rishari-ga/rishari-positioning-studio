@@ -17,6 +17,7 @@ import * as files from './services/attachments.js';
 import * as admin from './services/admin.js';
 import * as narrative from './services/narrative.js';
 import * as website from './services/website.js';
+import * as agenda from './services/agenda.js';
 import { pool } from './db/pool.js';
 
 // Simple fixed-window rate limiter keyed by user or IP.
@@ -338,8 +339,16 @@ export function createApp() {
   }));
   ap.get('/activity', h(async (req, res) => { res.json(await admin.activity(req.user!, req.params.pid)); }));
   ap.get('/narrative', h(async (req, res) => {
-    res.json({ coverage: await narrative.coverageReport(req.params.pid), clarifications: await narrative.listClarifications(req.user!, req.params.pid) });
+    res.json(await narrative.coverageView(req.user!, req.params.pid));
   }));
+  ap.post('/coverage/action', h(async (req, res) => { res.json(await narrative.coverageAction(req.user!, req.params.pid, narrative.coverageActionInput.parse(req.body))); }));
+  ap.get('/agenda', h(async (req, res) => { res.json(await agenda.agendaView(req.user!, req.params.pid)); }));
+  ap.post('/agenda', h(async (req, res) => { res.json(await agenda.addManual(req.user!, req.params.pid, agenda.manualAgendaInput.parse(req.body))); }));
+  ap.patch('/agenda/:aid', h(async (req, res) => {
+    assertUuid(req.params.aid);
+    res.json(await agenda.updateAgendaItem(req.user!, req.params.pid, req.params.aid, agenda.agendaUpdateInput.parse(req.body)));
+  }));
+  ap.post('/notes/:nid/agenda', h(async (req, res) => { assertUuid(req.params.nid); res.json(await agenda.addNoteToAgenda(req.user!, req.params.pid, req.params.nid)); }));
   ap.put('/coverage', h(async (req, res) => { await narrative.setCoverageOverride(req.user!, req.params.pid, narrative.overrideInput.parse(req.body)); res.json({ ok: true }); }));
   ap.post('/clarifications', h(async (req, res) => { res.json(await narrative.requestClarification(req.user!, req.params.pid, narrative.clarificationInput.parse(req.body))); }));
   ap.post('/clarifications/:cid/withdraw', h(async (req, res) => {

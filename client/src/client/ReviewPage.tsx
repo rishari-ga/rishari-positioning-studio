@@ -162,7 +162,7 @@ export function ModuleAnswers({ d, m, linkBase }: { d: Discovery; m: Module; lin
         {l.how_it_helps && <div className="small">How: {l.how_it_helps}</div>}
         {l.benefit && <div className="small">Intended benefit: {l.benefit}</div>}
         {l.out_of_scope && <div className="small muted">Outside its scope: {l.out_of_scope}</div>}
-        {l.evidence_status && <span className="tag">{evidenceLabel(l.evidence_status)}</span>}
+        {(l.evidence_sources?.length ? l.evidence_sources : l.evidence_status ? [l.evidence_status] : []).map((v) => <span key={v} className="tag">{evidenceLabel(v)}</span>)}
       </div>
     )) : <p className="muted">Not connected yet.</p>;
   };
@@ -195,7 +195,7 @@ export function ModuleAnswers({ d, m, linkBase }: { d: Discovery; m: Module; lin
               {p.responsibility && <div className="small">Responsible for: {p.responsibility}</div>}
               {p.goal && <div className="small">Trying to achieve: {p.goal}</div>}
               {p.problem && <div className="small">Problem: {p.problem}</div>}
-              {p.evidence_status && <span className="tag">{evidenceLabel(p.evidence_status)}</span>}
+              {(p.evidence_sources?.length ? p.evidence_sources : p.evidence_status ? [p.evidence_status] : []).map((v) => <span key={v} className="tag">{evidenceLabel(v)}</span>)}
             </div>
           )) : <p className="muted">No personas yet.</p>}
         </div>
@@ -218,7 +218,7 @@ export function ModuleAnswers({ d, m, linkBase }: { d: Discovery; m: Module; lin
       <div className="answer-block" key={key} style={q.kind === 'probe' ? { paddingLeft: '1rem' } : undefined}>
         <p className="q">{renderPrompt(q, offer, persona)}
           {a && STATUS_LABEL[a.status] && <span className="tag warn">{STATUS_LABEL[a.status]}</span>}
-          {a?.evidence_status && <span className="tag">{evidenceLabel(a.evidence_status)}</span>}
+          {(a?.evidence_sources?.length ? a.evidence_sources : a?.evidence_status ? [a.evidence_status] : []).map((v) => <span key={v} className="tag">{evidenceLabel(v)}</span>)}
           {a?.reused_from_key && <span className="tag">{a.reused_from_key === 'website' ? 'Drafted from website' : 'From an earlier answer'}</span>}
         </p>
         {text ? <p className="a">{text}</p> : a?.status === 'not_applicable' ? null : <p className="muted">Not answered.</p>}

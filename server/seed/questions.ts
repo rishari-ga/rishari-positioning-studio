@@ -70,8 +70,8 @@ const BASE_MODULES: SeedModule[] = [
     why: 'The reason this business exists is often what makes it different.',
     questions: [
       core('m2_necessary', 'Why did you start this business?', {
-        revision: 2,
-        help: "Tell us the moment, problem, or frustration that made you start it. If you didn't found it, tell us why it was started.",
+        revision: 3,
+        help: "Tell us the moment, problem, or frustration that made you start it. If you didn't found it, tell us why it was started. If the company name has a story, include it.",
         thinking: ['What did you see that others were getting wrong? Who did you want to help?'],
       }),
       core('m2_name', 'What does the company name mean?'),
@@ -128,24 +128,25 @@ const BASE_MODULES: SeedModule[] = [
     ],
   },
   {
-    key: 'alternatives', title: 'Alternatives',
-    why: 'Customers compare you with whatever they would do instead, including doing nothing.',
+    key: 'alternatives', title: 'How you compare', revision: 2,
+    why: 'Customers compare you with whatever they would do instead, including doing nothing. Then we look at what is different about you and why it matters.',
     questions: [
       core('m7_instead', 'If customers did not work with your company, how would they address the broader need you help with?', { revision: 2 }),
       core('m7_why', 'Why might they choose that alternative?'),
       core('m7_short', 'Where do those alternatives fall short for your best-fit customer?', { revision: 2 }),
       core('m7_misunderstand', 'What do people misunderstand about what you offer?', { revision: 2 }),
+      // Intake trim, Dec 2026: differentiation questions moved here from their own chapter.
+      core('m8_differently', 'What do you do differently, and what changes for the customer because of it?', { revision: 2 }),
+      core('m8_today', 'Which of those differences exist today, and which are still planned?', { revision: 2 }),
+      core('m8_better_choice', 'When might another option be a better choice?'),
     ],
   },
   {
     key: 'differentiation', title: 'Differentiation and value',
     why: 'We need to explain what is different and why it matters.',
     questions: [
-      core('m8_differently', 'What do you do differently?'),
       core('m8_changes', 'What changes for the customer because of that difference?'),
-      core('m8_today', 'Which of those differences exist today, and which are still planned?', { revision: 2 }),
       core('m8_planned', 'Which are planned?'),
-      core('m8_better_choice', 'When might another option be a better choice?'),
     ],
   },
   {
@@ -167,7 +168,10 @@ const BASE_MODULES: SeedModule[] = [
     why: 'Examples help us understand how the company should sound.',
     questions: [
       core('m10_feel', 'How should someone feel after interacting with the company?'),
-      core('m10_never', 'What should it never sound like?'),
+      core('m10_never', 'What should we never say, claim, or sound like?', {
+        revision: 2,
+        help: 'Include promises or claims to avoid, and any words, names, or cultural references that need care.',
+      }),
       core('m10_right', 'Is there writing or language that feels right?', { help: 'Paste a short example or describe it. Links are saved as references only.' }),
       core('m10_careful', 'Are there words, naming details, or cultural references we should handle carefully?'),
     ],
@@ -237,9 +241,9 @@ const NARRATIVE: Record<string, SeedQuestion[]> = {
       help: 'Start with the main buyer. Add someone else only if what they want or worry about is different. One person can hold several roles.' },
   ],
   alternatives: [
-    oc('n_alt_offer', 'If a customer did not choose {offer}, what would they use or do instead to solve this particular problem?', {
-      plannedPrompt: 'How are intended customers handling this problem today, before {offer} is available?',
-      field: 'alternatives.offer', reuseFrom: ['m7_instead'],
+    oc('n_alt_offer', 'If a customer did not choose {offer}, what would they use or do instead, and where does that fall short?', {
+      plannedPrompt: 'How are intended customers handling this problem today, before {offer} is available, and where does that fall short?',
+      field: 'alternatives.offer', reuseFrom: ['m7_instead'], revision: 2,
     }),
     pr('n_alt_today', 'n_alt_offer', 'What are they using or doing today?', { field: 'alternatives.current' }),
     pr('n_alt_stay', 'n_alt_offer', 'Why might they reasonably stay with that approach?', { field: 'alternatives.reasons_to_stay', reuseFrom: ['m7_why'] }),
@@ -281,14 +285,14 @@ const NARRATIVE: Record<string, SeedQuestion[]> = {
     pr('n_transform_not', 'n_transform', 'What would they no longer want to be known for?', { field: 'transformation.before', allowNA: true }),
   ],
   credibility: [
-    oc('n_guide_empathy', 'What do you understand about your customers\' situation that others miss?', {
-      perOffer: false, field: 'guide.empathy', revision: 2,
+    oc('n_guide_empathy', 'What do you understand about your customers\' situation that others miss, and how does that change the way you serve them?', {
+      perOffer: false, field: 'guide.empathy', revision: 3,
       help: 'Show that you know what they deal with. Think about what they put up with, what they have already tried, or what they worry about but rarely say.',
     }),
     oc('n_guide_service', 'How does that understanding affect the way you serve them?', { perOffer: false, field: 'guide.empathy_in_practice' }),
     oc('n_guide_credibility', 'What can you truthfully show or explain that gives them confidence in your ability to help?', {
-      perOffer: false, field: 'guide.credibility', reuseFrom: ['m9_confident'],
-      help: 'Relevant experience, a prototype, a demonstration, a method, qualifications, early feedback, or customer results all count. If it comes from your earlier career rather than this company, say so.',
+      perOffer: false, field: 'guide.credibility', reuseFrom: ['m9_confident', 'm9_learned'], revision: 2,
+      help: 'Relevant experience, a prototype, a demonstration, a method, qualifications, early feedback, or customer results all count, and so does what you have learned from early customers, pilots, or conversations. If it comes from your earlier career rather than this company, say so.',
     }),
     pr('n_guide_current', 'n_guide_credibility', 'Which of those exist today?', { perOffer: false, field: 'guide.current_capability' }),
     pr('n_guide_planned', 'n_guide_credibility', 'Which are still planned?', { perOffer: false, field: 'guide.planned_capability', allowNA: true }),
@@ -308,10 +312,6 @@ const NARRATIVE: Record<string, SeedQuestion[]> = {
     }),
     pr('n_plan_learn', 'n_plan_commit', 'What does the buyer learn before committing?', { field: 'plan.learn_first' }),
     pr('n_plan_limits', 'n_plan_commit', 'What limitations or responsibilities should they understand?', { field: 'plan.limits' }),
-    oc('n_action_ready', 'What should someone do when they are ready to move forward with {offer}?', {
-      plannedPrompt: 'When {offer} is available, what should someone do when they are ready to move forward?',
-      field: 'action.direct', reuseFrom: ['m11_next'], evidence: false,
-    }),
     oc('n_action_after', 'What happens after they take that step?', { field: 'action.after', reuseFrom: ['m11_after'], evidence: false }),
     oc('n_action_smaller', 'What useful smaller step is available if they are interested but not ready to commit?', {
       field: 'action.transitional', allowNA: true, naLabel: 'No smaller step exists yet', evidence: false,
@@ -363,11 +363,15 @@ const PERSONA_MODULES: SeedModule[] = [
     ],
   },
   {
-    key: 'problems', title: 'Their problems',
-    why: "We've identified the main problem. Now let's understand what it means for the company and each persona.",
+    key: 'problems', title: 'Their problems', revision: 2,
+    why: "We've identified the main problem. Now let's understand what it means for the company and each persona, and what is likely to happen if nothing changes. We're not looking for scare tactics.",
     questions: [
       cq('pr_prevents', 'What does this problem prevent the customer company from doing?', { field: 'company.prevents' }),
       cq('pr_affected', 'Who else in the business is affected?', { field: 'company.affected', evidence: false, reuseFrom: ['n_prob_others'] }),
+      // Intake trim, Dec 2026: "What happens if nothing changes" is part of the same story, so it lives here now.
+      cq('nc_harder', 'If this problem continues, what could become harder, more costly, or more risky for the customer company?', { field: 'company.consequence_risk', reuseFrom: ['n_fail_harder'], revision: 2 }),
+      pp('nc_support', 'nc_harder', 'What supports that expectation?', { field: 'company.consequence_support' }),
+      pp('nc_exaggerate', 'nc_harder', 'What would be an exaggeration?', { field: 'company.consequence_limits' }),
       pq('p_work', 'What happens in their work because of this problem?', {
         revision: 2, heading: 'What this problem means for {the_persona}', field: 'persona.work_impact', reuseFrom: ['n_prob_internal'],
         thinking: ["You might think about extra work, missed deadlines, difficult conversations, stress, uncertainty, or loss of confidence. Include only what's true."],
@@ -379,6 +383,7 @@ const PERSONA_MODULES: SeedModule[] = [
       pq('p_should', 'What do they believe should work better than it does today?', {
         revision: 2, heading: 'What this problem means for {the_persona}', field: 'persona.should_work', allowNA: true, reuseFrom: ['n_prob_philosophical'],
       }),
+      pq('np_prevent', 'If nothing changes, what outcome do they most want to prevent?', { revision: 2, heading: 'What {the_persona} wants to avoid', field: 'persona.prevent', reuseFrom: ['n_fail_prevent'] }),
     ],
   },
   {
@@ -414,21 +419,27 @@ const PERSONA_MODULES: SeedModule[] = [
         part: "Part B: The customer's plan", field: 'plan.confidence', evidence: false, reuseFrom: ['n_plan_commit'],
         help: "Only include support and commitments you actually provide. We won't add guarantees.",
       }),
+      oc('n_action_ready', 'What should someone do when they are ready to move forward with {offer}?', {
+        part: "Part B: The customer's plan",
+        plannedPrompt: 'When {offer} is available, what should someone do when they are ready to move forward?',
+        field: 'action.direct', reuseFrom: ['m11_next'], evidence: false, revision: 2,
+        help: 'For example, book a call, request a quote, or start a trial.',
+      }),
     ],
   },
   {
     key: 'success', title: 'What success looks like', revision: 2,
     why: "Last chapter was the fix. This one is the result: what is better once it works. Describe the outcome, not what you do. You don't need measured results yet.",
     questions: [
-      cq('sc_company', 'Once it is working, what is better for the customer company?', {
-        field: 'company.success', reuseFrom: ['n_success_business'], revision: 2,
+      cq('sc_company', 'Once it is working, what is better for the customer company, and how would they notice?', {
+        field: 'company.success', reuseFrom: ['n_success_business'], revision: 3,
         help: 'Describe the result, not your product. If your answer names a feature or a task you do, it belongs in the last chapter.',
         thinking: ['Fix: "We flag missing files." Result: "Year-end closes two weeks earlier, with no weekend work."'],
       }),
       cq('sc_signal', 'How would the company recognize success?', { field: 'company.success_signals', reuseFrom: ['n_success_signal'] }),
-      pq('sp_do', 'Once it is working, what can this persona do that they could not do before?', {
-        heading: 'What success looks like for {the_persona}', field: 'persona.success', revision: 3,
-        help: 'Describe their better day, not the product. What do they stop doing, or finally get to do?',
+      pq('sp_do', 'Once it is working, what can this persona do that they could not do before, and how would they notice?', {
+        heading: 'What success looks like for {the_persona}', field: 'persona.success', revision: 4,
+        help: 'Describe their better day, not the product. What do they stop doing, or finally get to do? What tells them it is helping?',
       }),
       pp('sp_team', 'sp_do', 'What might their manager or team notice?', { perPersona: true, field: 'persona.success_team' }),
       pp('sp_measures', 'sp_do', 'What measures do they already use?', { perPersona: true, field: 'persona.success_measures' }),
@@ -441,14 +452,10 @@ const PERSONA_MODULES: SeedModule[] = [
   },
   {
     key: 'nothing_changes', title: 'What happens if nothing changes',
-    why: 'Describe the realistic consequences of leaving the problem unresolved. We are not looking for scare tactics.',
+    why: 'Retired in the Dec 2026 intake trim. These questions now sit in "Their problems."',
     questions: [
       cq('nc_keep', 'If this problem continues, what does the customer company keep dealing with?', { field: 'company.consequence', reuseFrom: ['n_fail_continue'] }),
-      cq('nc_harder', 'If this problem continues, what could become harder, more costly, or more risky for the customer company?', { field: 'company.consequence_risk', reuseFrom: ['n_fail_harder'], revision: 2 }),
-      pp('nc_support', 'nc_harder', 'What supports that expectation?', { field: 'company.consequence_support' }),
-      pp('nc_exaggerate', 'nc_harder', 'What would be an exaggeration?', { field: 'company.consequence_limits' }),
       pq('np_keep', 'If nothing changes, what does this persona keep facing?', { heading: 'What {the_persona} wants to avoid', field: 'persona.consequence' }),
-      pq('np_prevent', 'If nothing changes, what outcome do they most want to prevent?', { revision: 2, heading: 'What {the_persona} wants to avoid', field: 'persona.prevent', reuseFrom: ['n_fail_prevent'] }),
       pp('np_support', 'np_prevent', 'What supports that expectation?', { perPersona: true, field: 'persona.consequence_support' }),
       pp('np_exaggerate', 'np_prevent', 'What would be an exaggeration?', { perPersona: true, field: 'persona.consequence_limits' }),
     ],
@@ -456,7 +463,7 @@ const PERSONA_MODULES: SeedModule[] = [
 ];
 
 // Chapters and questions replaced by the persona chapters. They stop being asked; their answers are kept.
-export const RETIRED_MODULES = ['situation', 'fit', 'buying'];
+export const RETIRED_MODULES = ['situation', 'fit', 'buying', 'nothing_changes', 'differentiation', 'action'];
 export const RETIRED_QUESTIONS = [
   'n_fail_continue', 'n_fail_harder', 'n_fail_observed', 'n_fail_support', 'n_fail_overstate', 'n_fail_who', 'n_fail_prevent',
   'n_success_business', 'n_success_team', 'n_success_colleagues', 'n_success_outside', 'n_success_horizon', 'n_success_person', 'n_success_signal', 'n_success_measures',
@@ -475,11 +482,30 @@ export const RETIRED_QUESTIONS = [
   'nc_keep',                      // same as "How does that problem affect the business?" (cc_effect)
   'np_keep',                      // same as "What happens in their work because of this problem?" (p_work)
   'np_support', 'np_exaggerate',  // already asked once for the customer company in this chapter
+  // Intake trim, Dec 2026: same strategy quality, about 30 minutes shorter. Answers are kept.
+  'm2_name',                      // folded into "Why did you start this business?"
+  'm3_different',                 // the products list already asks who each one is for
+  'pr_affected',                  // the personas chapter covers who else is involved
+  'sc_signal', 'sp_know',         // merged into the success questions ("and how would they notice?")
+  'm7_short',                     // merged into "what would they use instead, and where does that fall short?"
+  'm8_changes',                   // merged into "What do you do differently?"
+  'n_guide_service',              // merged into "What do you understand about your customers' situation..."
+  'm9_learned',                   // merged into "What can you truthfully show or explain..."
+  'm9_avoid', 'm10_careful',      // merged into "What should we never say, claim, or sound like?"
+  'm11_first', 'm11_working', 'n_action_after', 'n_action_smaller', // asked on the kickoff call instead (added to the call agenda)
+];
+
+// Asked on the kickoff call instead of in the intake. Added to the call agenda when the client submits.
+export const CALL_QUESTIONS: { key: string; field?: string; perOffer?: boolean; title: string; question: string }[] = [
+  { key: 'n_action_smaller', field: 'action.transitional', perOffer: true, title: 'Not-ready-yet step', question: 'What useful smaller step is available if they are interested but not ready to commit?' },
+  { key: 'n_action_after', title: 'What happens after someone says yes', question: 'What happens after they take the ready-now step?' },
+  { key: 'm11_first', title: 'Where the messaging is used first', question: 'Where will you use this messaging first?' },
+  { key: 'm11_working', title: 'How we will know it is working', question: 'How will you know the new messaging is working?' },
 ];
 
 // Story order: who they are, what is wrong, what it costs to leave it, the fix, the result, then how you compare.
-const ORDER = ['business', 'origin', 'offers', 'customer_company', 'customer_personas', 'problems', 'nothing_changes', 'solution', 'success',
-  'alternatives', 'differentiation', 'credibility', 'voice', 'action'];
+const ORDER = ['business', 'origin', 'offers', 'customer_company', 'customer_personas', 'problems', 'solution', 'success',
+  'alternatives', 'credibility', 'voice'];
 
 // Narrative questions follow the base questions, except in Alternatives, where "What would they use instead?"
 // has to come first so "those alternatives" has something to refer to.
@@ -502,7 +528,7 @@ export const DATA_USE_DEFAULT = {
     { heading: 'How this discovery works', body: "This discovery is the first step in working with Rishari. It gathers what we need to understand your company, your customers, and your products or services before we meet, so our time together goes to the decisions that matter.\n\nRishari's strategists lead this work. We read what you share, follow up on anything unclear, and make the strategic recommendations. The tools in this experience help us organize information and make sure nothing important is missed. They support our judgment. They don't replace it." },
     { heading: 'What we collect', body: "The answers you type, including anything you mark as unsure or want to discuss.\n\nThe products and services, customer companies, and personas you describe.\n\nDocuments you choose to upload. Uploads are optional.\n\nIf you ask us to draft answers from your website, the text of your homepage and a few key pages.\n\nYour name, email address, and sign-in details. If you sign in with Google, Google shares only your name, email address, and profile picture with us.\n\nBasic records of activity, such as when answers were saved or submitted, so we can keep your work safe and know which version you confirmed.\n\nPlease don't include passwords, health information, financial account numbers, or other sensitive personal information." },
     { heading: 'Why we collect it', body: "To understand your business before our conversation.\n\nTo develop positioning and messaging recommendations for you.\n\nTo keep a record of what you confirmed, so the final work is based on what you told us.\n\nTo keep your account and project secure.\n\nWe don't sell your information, and we don't use it for advertising." },
-    { heading: 'How Rishari uses AI-assisted tools', body: "We use AI-assisted tools in a few specific, limited ways.\n\nWhile you answer, a tool may suggest up to two short follow-up questions on a detailed answer. They are optional. You can skip them or say you're not sure.\n\nIf you ask us to, a tool reads your public website (your homepage and up to six key pages on the same site) and drafts a few starting answers: what your company does, the basics, your products or services, who you serve, and a few lines that show how you sound. Every draft is marked, fills only answers you haven't written yet, and is yours to change or delete.\n\nAt the end of each chapter and on the \"Check that we've understood you\" page, a tool prepares a short summary of what you shared. Anything it inferred is labeled as an interpretation, and you can correct it.\n\nFor our team, tools help point out gaps or contradictions, prepare notes for our call, and draft first versions of working materials.\n\nA Rishari strategist reviews everything these tools produce for strategy work, decides what is accurate and useful, and approves every deliverable. You will not receive strategy that a person at Rishari has not reviewed. We don't use these tools to make decisions about you.\n\nWe use OpenAI's business API, not the consumer ChatGPT app. Under OpenAI's API terms, information sent through the API is not used to train OpenAI's models. OpenAI may keep it for up to 30 days to monitor for abuse, then deletes it, unless the law requires it to keep it longer. We send only what is needed for your project. Uploaded documents are never sent to these tools automatically." },
+    { heading: 'How Rishari uses AI-assisted tools', body: "We use AI-assisted tools in a few specific, limited ways.\n\nWhile you answer, a tool may suggest up to two short follow-up questions on a detailed answer. They are optional. You can skip them or say you're not sure.\n\nIf you ask us to, a tool reads your public website (your homepage and up to six key pages on the same site) and drafts a few starting answers: what your company does, the basics, your products or services, who you serve, how working with you goes, the support and proof you show, your next step, and a few lines that show how you sound. Every draft is marked and fills only answers you haven't written yet. Where you've already answered, we show the website's version next to your answer for you to use or ignore. Every draft is yours to change or delete.\n\nAt the end of each chapter and on the \"Check that we've understood you\" page, a tool prepares a short summary of what you shared. Anything it inferred is labeled as an interpretation, and you can correct it.\n\nFor our team, tools help point out gaps or contradictions, prepare notes for our call, and draft first versions of working materials.\n\nA Rishari strategist reviews everything these tools produce for strategy work, decides what is accurate and useful, and approves every deliverable. You will not receive strategy that a person at Rishari has not reviewed. We don't use these tools to make decisions about you.\n\nWe use OpenAI's business API, not the consumer ChatGPT app. Under OpenAI's API terms, information sent through the API is not used to train OpenAI's models. OpenAI may keep it for up to 30 days to monitor for abuse, then deletes it, unless the law requires it to keep it longer. We send only what is needed for your project. Uploaded documents are never sent to these tools automatically." },
     { heading: 'Who can see your information', body: "You and the Rishari team members working on your project. Other clients can't see your information, and you can't see theirs. Notes our team writes during review are kept for internal use." },
     { heading: 'Where your information is stored', body: "We use a small number of providers to run this experience. Each one handles information only to deliver its part of the service.\n\nRender hosts the application, its database, and the documents you upload, in the United States. Uploaded documents are stored on a private disk that is encrypted and is not publicly reachable. Files can only be opened through short-lived links that the app creates for signed-in users who have access to your project.\n\nClerk manages sign-in and stores your name, email address, and sign-in records.\n\nGoogle handles sign-in only if you choose \"Continue with Google.\"\n\nOpenAI provides the AI-assisted tools described above.\n\nInformation travels between your browser and our service over an encrypted (HTTPS) connection." },
     { heading: 'How long we keep it and how to delete it', body: "We keep your project information while we are working together, and for 12 months after the engagement ends, so we can answer follow-up questions and pick up where we left off if you come back. After that, we permanently delete your answers, uploaded documents, and review notes.\n\nYou can ask us to delete your information sooner at any time. We will confirm your request and delete it within 30 days. Copies in our hosting provider's automatic backups are removed on their regular schedule, usually within 7 days after that.\n\nWe may keep a short record that a project took place, such as the company name and dates, for our business records." },

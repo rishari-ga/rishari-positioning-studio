@@ -43,7 +43,7 @@ type Project = {
   clientId: string | null; clientEmail: string | null; acknowledged: boolean;
   answers: Json[]; offers: Json[]; progress: Json[]; submissions: Json[]; attachments: Json[]; notes: Json[]; activity: Json[];
   stakeholders: Json[]; clarifications: Json[]; flags: Json[]; overrides: Json[]; approvals: Json[]; agenda?: Json[];
-  customerGroups: Json[]; personas: Json[]; links: Json[]; connectionReviews: Json[];
+  customerGroups: Json[]; personas: Json[]; links: Json[]; connectionReviews: Json[]; prefill?: Json | null;
 };
 
 const blank = (p: Partial<Project>): Project => ({
@@ -136,7 +136,7 @@ function buildContent(p: Project): Content {
   const entry = (q: Json, o: FocusOffer | null, pe: Json | null = null) => {
     const a = p.answers.find((x) => x.question_id === q.id && (x.offer_id ?? null) === (o?.id ?? null) && (x.persona_id ?? null) === (pe?.id ?? null));
     return { questionKey: q.key, prompt: renderPrompt(q as never, o, pe as never), offerId: o?.id ?? null, personaId: pe?.id ?? null, narrativeField: q.narrative_field, probeOf: q.probe_of, reuseFrom: q.reuse_from,
-      value: a?.value ?? null, status: a?.status ?? 'empty', evidenceStatus: a?.evidence_status ?? null, reusedFromKey: a?.reused_from_key ?? null };
+      value: a?.value ?? null, status: a?.status ?? 'empty', evidenceStatus: a?.evidence_status ?? null, evidenceSources: (a?.evidence_sources ?? []) as string[], reusedFromKey: a?.reused_from_key ?? null };
   };
   return {
     focusOffers: focus,
@@ -176,6 +176,7 @@ function discovery(p: Project) {
     progress: p.progress, submissions: [...p.submissions].reverse().map(({ content: _c, ...s }) => s), attachments: p.attachments,
     stakeholders: p.stakeholders, clarifications: p.clarifications.filter((c) => c.status === 'open'),
     customerGroups: p.customerGroups, personas: p.personas, links: p.links, connectionReviews: p.connectionReviews, earlierAnswers: earlierAnswers(p),
+    prefill: p.prefill ?? null,
   };
 }
 
@@ -246,13 +247,40 @@ async function handle(method: string, path: string, body: unknown, query: URLSea
       if (b.status === 'not_applicable' && !q.allow_not_applicable) throw new HttpErr(400, 'This question needs an answer or "I\'m not sure yet."');
       const cur = p.answers.find((x) => x.question_id === q.id && (x.offer_id ?? null) === offerId && (x.persona_id ?? null) === personaId);
       const revision = ((cur?.revision as number) ?? 0) + 1;
-      const next = { question_id: q.id, offer_id: offerId, persona_id: personaId, value: b.status === 'not_applicable' ? null : b.value ?? null, status: b.status, context_note: b.contextNote ?? null, evidence_status: b.evidenceStatus ?? null, reused_from_key: b.reusedFromKey ?? null, revision };
+      const next = { question_id: q.id, offer_id: offerId, persona_id: personaId, value: b.status === 'not_applicable' ? null : b.value ?? null, status: b.status, context_note: b.contextNote ?? null, evidence_status: b.evidenceSources?.[0] ?? b.evidenceStatus ?? null, evidence_sources: b.evidenceSources ?? [], reused_from_key: b.reusedFromKey ?? null, revision };
       p.answers = [...p.answers.filter((x) => x !== cur), next];
       if (b.status !== 'empty') p.clarifications.forEach((c) => { if (c.question_key === q.key && (c.offer_id ?? null) === offerId && (c.persona_id ?? null) === personaId && c.status === 'open') c.status = 'answered'; });
       save(); return { revision, updatedAt: now() };
     }
+    // Preview only: a fictional website draft, so the draft and suggestion screens can be tried without AI.
+    if (rest === 'website-prefill' && method === 'POST') {
+      const values: Record<string, unknown> = {
+        m1_what: 'We help owner-led firms get their books, files, and deadlines in order, with software and a team that does the chasing for them.',
+        pl_steps: 'Book a call. We set up your client portal and import your client list. Your team is live within two weeks.',
+        pl_confidence: 'A named account lead and support by phone during business hours.',
+        n_guide_credibility: 'Used by 60 accounting firms. Founded by a former practice manager.',
+      };
+      const drafted: string[] = [], kept: string[] = [];
+      const labels: Record<string, string> = { m1_what: 'What your company does', pl_steps: 'How working with you goes', pl_confidence: 'Support you offer', n_guide_credibility: 'Proof you can show' };
+      for (const [key, value] of Object.entries(values)) {
+        const q = allQuestions.find((x) => x.key === key)!;
+        const cur = p.answers.find((x) => x.question_id === q.id && !x.offer_id && !x.persona_id);
+        if (cur && cur.status !== 'empty') { if (!(cur.reused_from_key === 'website' && cur.value === value)) kept.push(labels[key]); continue; }
+        p.answers = [...p.answers.filter((x) => x !== cur), { question_id: q.id, offer_id: null, persona_id: null, value, status: 'answered', context_note: null, evidence_status: null, reused_from_key: 'website', revision: ((cur?.revision as number) ?? 0) + 1 }];
+        drafted.push(labels[key]);
+      }
+      const offers = [
+        { name: 'Close Desk (fictional)', description: 'A client portal plus a team that chases missing documents.', intendedCustomer: 'Owner-led accounting firms', availability: 'available', pricingApproach: 'Monthly, per firm' },
+        { name: 'Records Audit (fictional)', description: 'A one-time review that flags every missing client file.', intendedCustomer: '', availability: null, pricingApproach: '' },
+      ];
+      if (!p.offers.length) { offers.forEach((o) => p.offers.push({ id: uid('o'), name: o.name, description: o.description, intended_customer: o.intendedCustomer, availability: o.availability, pricing_approach: o.pricingApproach, delivery_model: null, priority: null, in_scope: false, source: 'website' })); drafted.push('2 products or services'); }
+      else if (offers.some((o) => !p.offers.some((x) => String(x.name).toLowerCase() === o.name.toLowerCase()))) kept.push('Products and services');
+      p.prefill = { url: 'https://example-firm.test/', status: 'done', applied_at: now(), drafted, kept, pages: ['/', '/services', '/about'], message: null,
+        suggestions: { values, offers, customerType: 'Owner-led accounting firms' } };
+      save(); return p.prefill;
+    }
     if (rest === 'offers' && method === 'POST') {
-      p.offers.push({ id: uid('o'), name: b.name, description: b.description, intended_customer: b.intendedCustomer, availability: b.availability, pricing_approach: b.pricingApproach, delivery_model: b.deliveryModel, priority: b.priority, in_scope: false });
+      p.offers.push({ id: uid('o'), name: b.name, description: b.description, intended_customer: b.intendedCustomer, availability: b.availability, pricing_approach: b.pricingApproach, delivery_model: b.deliveryModel, priority: b.priority, in_scope: false, source: b.fromWebsite ? 'website' : null });
       save(); return { ok: true };
     }
     if ((s = rest.match(/^offers\/(.+)$/))) {
@@ -286,7 +314,7 @@ async function handle(method: string, path: string, body: unknown, query: URLSea
       const id = s[1];
       if (method === 'DELETE') { p.personas = p.personas.filter((x) => x.id !== id); p.links = p.links.filter((l) => l.persona_id !== id); save(); return { ok: true }; }
       if (!b.roleTitle?.trim()) throw new HttpErr(400, "Please give this persona's role or job title.");
-      const row = { role_title: b.roleTitle, responsibility: b.responsibility ?? null, purchase_roles: b.purchaseRoles ?? [], goal: b.goal ?? null, problem: b.problem ?? null, is_priority: b.isPriority ?? true, evidence_status: b.evidenceStatus ?? null, needs_confirmation: false, customer_group_id: p.customerGroups.find((g) => g.is_priority)?.id ?? null };
+      const row = { role_title: b.roleTitle, responsibility: b.responsibility ?? null, purchase_roles: b.purchaseRoles ?? [], goal: b.goal ?? null, problem: b.problem ?? null, is_priority: b.isPriority ?? true, evidence_status: b.evidenceSources?.[0] ?? b.evidenceStatus ?? null, evidence_sources: b.evidenceSources ?? [], needs_confirmation: false, customer_group_id: p.customerGroups.find((g) => g.is_priority)?.id ?? null };
       if (id) { const x = p.personas.find((y) => y.id === id); if (!x) throw new HttpErr(404, 'Not found'); Object.assign(x, row); save(); return { id }; }
       const x = { id: uid('pe'), ...row }; p.personas.push(x); save(); return { id: x.id };
     }
@@ -295,7 +323,7 @@ async function handle(method: string, path: string, body: unknown, query: URLSea
       if (method === 'DELETE') { p.links = p.links.filter((l) => l.id !== id); save(); return { ok: true }; }
       const none = b.fit === 'none';
       if (!none && b.fit !== 'unknown' && !b.offerId) throw new HttpErr(400, 'Choose which product or service this is about.');
-      const row = { persona_id: b.personaId ?? null, offer_id: none ? null : b.offerId ?? null, fit: b.fit, capability: b.capability ?? null, how_it_helps: b.howItHelps ?? null, benefit: b.benefit ?? null, out_of_scope: b.outOfScope ?? null, evidence_status: b.evidenceStatus ?? null };
+      const row = { persona_id: b.personaId ?? null, offer_id: none ? null : b.offerId ?? null, fit: b.fit, capability: b.capability ?? null, how_it_helps: b.howItHelps ?? null, benefit: b.benefit ?? null, out_of_scope: b.outOfScope ?? null, evidence_status: b.evidenceSources?.[0] ?? b.evidenceStatus ?? null, evidence_sources: b.evidenceSources ?? [] };
       if (id) { const l = p.links.find((x) => x.id === id); if (!l) throw new HttpErr(404, 'Not found'); Object.assign(l, row); save(); return { id }; }
       const l = { id: uid('l'), ...row }; p.links.push(l); save(); return { id: l.id };
     }

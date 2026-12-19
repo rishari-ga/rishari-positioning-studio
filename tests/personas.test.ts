@@ -65,7 +65,7 @@ describe('data migration', () => {
     expect(persona).toEqual({ role_title: 'Office manager', purchase_roles: expect.arrayContaining(['uses', 'recommends']), goal: 'Fewer late nights', needs_confirmation: true });
     expect((await pool.query("SELECT active FROM question_modules WHERE key='buying'")).rows[0].active).toBe(false);
     const order = (await pool.query('SELECT key FROM question_modules WHERE active ORDER BY position')).rows.map((r) => r.key);
-    expect(order.slice(0, 9)).toEqual(['business', 'origin', 'offers', 'customer_company', 'customer_personas', 'problems', 'nothing_changes', 'solution', 'success']);
+    expect(order).toEqual(['business', 'origin', 'offers', 'customer_company', 'customer_personas', 'problems', 'solution', 'success', 'alternatives', 'credibility', 'voice']);
     expect((await pool.query("SELECT title FROM question_modules WHERE key='business'")).rows[0].title).toBe('Your company');
   });
 });
@@ -95,7 +95,7 @@ describe('personas and connected plans', () => {
     const c = await as(CLIENT);
     const d = (await c.get(`/api/projects/${pid}/discovery`).expect(200)).body;
     const titles = d.modules.map((m: { title: string }) => m.title);
-    expect(titles).toEqual(expect.arrayContaining(['Your company', 'Your products and services', 'Your customer company', 'Your customer personas', 'Their problems', 'Your solution and plan', 'What success looks like', 'What happens if nothing changes']));
+    expect(titles).toEqual(expect.arrayContaining(['Your company', 'Your products and services', 'Your customer company', 'Your customer personas', 'Their problems', 'Your solution and plan', 'What success looks like', 'How you compare']));
     expect(titles).not.toEqual(expect.arrayContaining(['Customer situation', 'Best-fit customers', 'Buying roles and timing']));
     expect(TERMS.definitions.find((x) => x.term === 'Persona')!.text).toBe('A type of person involved in buying or using your product or service. A persona describes their role, goals, problems, and part in the decision.');
     expect(TERMS.definitions.find((x) => x.term === 'Your company')!.text).toBe('The business you are completing this discovery for.');
@@ -314,8 +314,8 @@ describe('personas and connected plans', () => {
     const d = (await c.get(`/api/projects/${pid}/discovery`)).body;
     const qs = d.modules.flatMap((m: { questions: unknown[] }) => m.questions);
     const alt = qs.find((q: { key: string }) => q.key === 'n_alt_offer');
-    expect(renderPrompt(alt, d.focusOffers.find((o: { id: string }) => o.id === audit))).toBe('If a customer did not choose Records Audit, what would they use or do instead to solve this particular problem?');
-    expect(renderPrompt(alt, d.focusOffers.find((o: { id: string }) => o.id === portal))).toBe('How are intended customers handling this problem today, before Client Portal is available?');
+    expect(renderPrompt(alt, d.focusOffers.find((o: { id: string }) => o.id === audit))).toBe('If a customer did not choose Records Audit, what would they use or do instead, and where does that fall short?');
+    expect(renderPrompt(alt, d.focusOffers.find((o: { id: string }) => o.id === portal))).toBe('How are intended customers handling this problem today, before Client Portal is available, and where does that fall short?');
     const heading = qs.find((q: { key: string }) => q.key === 'sp_do').heading_template;
     expect(fill(heading, null, { role_title: 'Operations manager' })).toBe('What success looks like for the operations manager');
   });

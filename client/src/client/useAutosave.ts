@@ -3,7 +3,7 @@ import { api, ApiError } from '../api';
 import { saveTracker } from './saveTracker';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'failed';
-export type Draft = { value: unknown; status: 'answered' | 'not_sure' | 'discuss' | 'empty' | 'not_applicable'; contextNote: string | null; evidenceStatus?: string | null; reusedFromKey?: string | null };
+export type Draft = { value: unknown; status: 'answered' | 'not_sure' | 'discuss' | 'empty' | 'not_applicable'; contextNote: string | null; evidenceStatus?: string | null; evidenceSources?: string[]; reusedFromKey?: string | null };
 
 // Debounced autosave with retry and a visible failure state. Saves never call AI.
 export function useAutosave(projectId: string, questionKey: string, offerId: string | null, personaId: string | null, initial: Draft, initialRevision: number, onSaved: (rev: number, d: Draft) => void) {
@@ -30,7 +30,7 @@ export function useAutosave(projectId: string, questionKey: string, offerId: str
     try {
       const qs = new URLSearchParams([...(offerId ? [['offerId', offerId]] : []), ...(personaId ? [['personaId', personaId]] : [])]).toString();
       const r = await api<{ revision: number }>(`/api/projects/${projectId}/answers/${questionKey}${qs ? `?${qs}` : ''}`, {
-        method: 'PUT', json: { value: d.value, status: d.status, contextNote: d.contextNote, evidenceStatus: d.evidenceStatus ?? null, reusedFromKey: d.reusedFromKey ?? null, baseRevision: rev.current },
+        method: 'PUT', json: { value: d.value, status: d.status, contextNote: d.contextNote, evidenceStatus: d.evidenceStatus ?? null, evidenceSources: d.evidenceSources ?? (d.evidenceStatus ? [d.evidenceStatus] : []), reusedFromKey: d.reusedFromKey ?? null, baseRevision: rev.current },
       });
       rev.current = r.revision;
       if (pending.current === d) pending.current = null;

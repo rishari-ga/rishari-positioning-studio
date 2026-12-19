@@ -143,7 +143,7 @@ describe('Test 2: an early-stage client without proof points can finish', () => 
     const b = await as(CLIENT_B);
     await b.post(`/api/projects/${projectB}/acknowledgment`).send({ version: ACK.version }).expect(200);
     await b.put(`/api/projects/${projectB}/answers/m1_what`).send({ value: 'Fictional prelaunch idea.', status: 'answered' }).expect(200);
-    await b.put(`/api/projects/${projectB}/answers/m9_learned`).send({ value: null, status: 'not_sure' }).expect(200);
+    await b.put(`/api/projects/${projectB}/answers/m9_hesitate`).send({ value: null, status: 'not_sure' }).expect(200);
     await b.put(`/api/projects/${projectB}/answers/cc_goal`).send({ value: null, status: 'discuss' }).expect(200);
     await b.put(`/api/projects/${projectB}/answers/m5_first`).send({ value: 'x', status: 'answered' }).expect(404); // retired question
     await b.put(`/api/projects/${projectB}/modules/success/progress`).send({ markedForDiscussion: true }).expect(200);

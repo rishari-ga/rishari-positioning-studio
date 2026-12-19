@@ -212,8 +212,10 @@ export const checkSchema = z.object({
 // ---------- Website drafts (INTAKE_MODEL) ----------
 // Reads the text of the client's own website and drafts a few factual starting answers they then check.
 export const BUSINESS_MODELS = ['Software', 'Consulting or professional services', 'Managed services', 'Physical products', 'Marketplace', 'Hybrid', 'Other'] as const;
+// The proof types a website draft may tick in "What do you have today?" (a subset of that question's options).
+export const PROOF_TYPES = ['Founder experience', 'Team expertise', 'Method', 'Qualifications', 'Measured results', 'Testimonials'] as const;
 export const WEBSITE_DRAFT: PromptDef = {
-  key: 'website_draft', version: 1, tier: 'intake', effort: 'low', maxOutputTokens: 3000,
+  key: 'website_draft', version: 2, tier: 'intake', effort: 'low', maxOutputTokens: 4000,
   body: `Task: read the text of a company's own website and draft a few starting answers for the founder's discovery questionnaire.
 The founder will check and edit every draft. Rishari treats them as drafts from the website, not as the founder's own words.
 
@@ -237,6 +239,11 @@ Fields:
   - availability: "available" if the site sells it now, "planned" if it is described as coming soon, otherwise "unknown".
   - pricingApproach: only if the site states prices or a pricing model, otherwise "".
 - customerType: a few words naming the type of business the site most clearly sells to, such as "independent veterinary clinics". Empty if it sells to consumers or it is unclear.
+- howItWorks: the main steps a customer goes through from getting started to getting value, as the site describes them, in 2 to 5 short plain sentences. Empty if the site doesn't explain it.
+- support: support, guarantees, onboarding help, or commitments the site says the company provides. Only what the site actually promises. Never add a guarantee.
+- proof: what the site shows that gives a buyer confidence: years in business, client names or numbers, testimonials, case studies, awards, certifications, or qualifications. Summarize in 1 to 3 plain sentences. Do not quote star ratings or results the site doesn't state.
+- proofTypes: which of these the site clearly shows, chosen only from: ${PROOF_TYPES.join('; ')}. Empty list if none.
+- nextStep: what the site asks a visitor to do when they are ready, such as "Book a free 20-minute call" or "Request a quote". Use the site's own call to action. Empty if there isn't one.
 - quotes: two or three short sentences copied word for word from the site that show how the company sounds. Copy them exactly, including punctuation.
 - notes: up to three short things Rishari should know about these drafts, such as "The site lists services but no prices." Empty list if none.`,
 };
@@ -253,6 +260,11 @@ export const websiteDraftSchema = z.object({
     pricingApproach: z.string().max(300),
   })).max(8),
   customerType: z.string().max(300),
+  howItWorks: z.string().max(1500),
+  support: z.string().max(1000),
+  proof: z.string().max(1000),
+  proofTypes: z.array(z.enum(PROOF_TYPES)).max(6),
+  nextStep: z.string().max(300),
   quotes: z.array(z.string().max(400)).max(3),
   notes: z.array(z.string().max(300)).max(3),
 });

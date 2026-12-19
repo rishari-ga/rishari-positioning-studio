@@ -6,6 +6,8 @@ import type { CurrentUser } from '../auth/identity.js';
 import { HttpError, notFound } from '../http.js';
 import { ACK, EVIDENCE_LABELS, WEBSITE_SOURCE, WEBSITE_DRAFT_KEYS } from '../../shared/content.js';
 import { audit } from './audit.js';
+import { addCallQuestions } from './agenda.js';
+import { websiteSuggestions } from './website.js';
 import { renderPrompt } from '../../shared/narrative.js';
 import type { FocusOffer } from '../../shared/narrative.js';
 export { renderPrompt };
@@ -56,7 +58,7 @@ export async function focusOffers(projectId: string, db: Db = pool): Promise<Foc
 export async function getDiscoveryState(projectId: string, userId: string | null) {
   const [modules, answers, offers, progress, ack, project, snapshots, attachments, stakeholders, clarifications, focus] = await Promise.all([
     loadQuestionnaire(),
-    pool.query('SELECT question_id, offer_id, persona_id, value, status, context_note, evidence_status, reused_from_key, revision, updated_at FROM answers WHERE project_id=$1', [projectId]),
+    pool.query('SELECT question_id, offer_id, persona_id, value, status, context_note, evidence_status, evidence_sources, reused_from_key, revision, updated_at FROM answers WHERE project_id=$1', [projectId]),
     pool.query(`SELECT id, name, description, intended_customer, availability, pricing_approach, delivery_model, priority, sort_order, source, updated_at
                 FROM offers WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at`, [projectId]),
     pool.query('SELECT module_id, marked_for_discussion, client_correction FROM module_progress WHERE project_id=$1', [projectId]),
@@ -71,14 +73,14 @@ export async function getDiscoveryState(projectId: string, userId: string | null
   ]);
   const [groups, personas, links, reviews, earlier, prefill] = await Promise.all([
     pool.query('SELECT id, name, description, is_priority, sort_order, source FROM customer_groups WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at', [projectId]),
-    pool.query(`SELECT id, customer_group_id, role_title, responsibility, purchase_roles, goal, problem, is_priority, evidence_status, needs_confirmation, sort_order
+    pool.query(`SELECT id, customer_group_id, role_title, responsibility, purchase_roles, goal, problem, is_priority, evidence_status, evidence_sources, needs_confirmation, sort_order
                 FROM personas WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at`, [projectId]),
-    pool.query(`SELECT l.id, l.persona_id, l.offer_id, l.fit, l.capability, l.how_it_helps, l.benefit, l.out_of_scope, l.evidence_status, l.sort_order
+    pool.query(`SELECT l.id, l.persona_id, l.offer_id, l.fit, l.capability, l.how_it_helps, l.benefit, l.out_of_scope, l.evidence_status, l.evidence_sources, l.sort_order
                 FROM solution_links l LEFT JOIN personas p ON p.id=l.persona_id
                 WHERE l.project_id=$1 AND l.deleted_at IS NULL AND (l.persona_id IS NULL OR p.deleted_at IS NULL) ORDER BY l.sort_order, l.created_at`, [projectId]),
     pool.query('SELECT persona_id, marked_for_discussion, correction FROM connection_reviews WHERE project_id=$1', [projectId]),
     earlierAnswers(projectId),
-    pool.query('SELECT url, status, applied_at, drafted, pages, message FROM website_prefills WHERE project_id=$1', [projectId]),
+    pool.query('SELECT url, status, applied_at, drafted, kept, pages, message, draft FROM website_prefills WHERE project_id=$1', [projectId]),
   ]);
   return {
     project: project.rows[0],
@@ -98,7 +100,7 @@ export async function getDiscoveryState(projectId: string, userId: string | null
     links: links.rows,
     connectionReviews: reviews.rows,
     earlierAnswers: earlier,
-    prefill: prefill.rows[0] ?? null,
+    prefill: prefill.rows[0] ? (({ draft, ...rest }) => ({ ...rest, suggestions: websiteSuggestions({ url: rest.url, draft }) }))(prefill.rows[0]) : null,
   };
 }
 
@@ -156,11 +158,22 @@ function validateValue(inputType: string, options: string[], value: unknown): un
   }
 }
 
+// "How do you know this?" can have several answers. The strongest one also goes in evidence_status, which
+// coverage and the checks read. "I don't know yet" stands alone.
+const evidenceSources = z.array(z.enum(EVIDENCE_STATUSES)).max(5).optional();
+export function evidenceOf(sources: string[] | undefined, single: string | null | undefined): { status: string | null; sources: string[] } {
+  let list = sources ?? (single ? [single] : []);
+  list = EVIDENCE_STATUSES.filter((s) => list.includes(s));
+  if (list.length > 1) list = list.filter((s) => s !== 'unknown');
+  return { status: list[0] ?? null, sources: list };
+}
+
 export const saveAnswerInput = z.object({
   value: z.unknown().optional(),
   status: z.enum(['answered', 'not_sure', 'discuss', 'empty', 'not_applicable']),
   contextNote: z.string().max(MAX_TEXT).nullable().optional(),
   evidenceStatus: z.enum(EVIDENCE_STATUSES).nullable().optional(),
+  evidenceSources,
   reusedFromKey: z.string().max(100).nullable().optional(),
   baseRevision: z.number().int().nonnegative().optional(),
 });
@@ -195,7 +208,8 @@ export async function saveAnswer(user: CurrentUser, projectId: string, questionK
     } else if (personaId) throw new HttpError(400, 'not_persona_question', 'This question is about the customer company, not a persona.');
     if (input.status === 'not_sure' && !q.allow_not_sure) throw new HttpError(400, 'not_sure_unavailable', 'Please answer this one directly.');
     if (input.status === 'not_applicable' && !q.allow_not_applicable) throw new HttpError(400, 'na_unavailable', 'This question needs an answer or "I\'m not sure yet."');
-    if (input.evidenceStatus && !q.asks_evidence) throw new HttpError(400, 'evidence_unavailable', 'This question does not take an evidence label.');
+    const ev = evidenceOf(input.evidenceSources, input.evidenceStatus);
+    if (ev.status && !q.asks_evidence) throw new HttpError(400, 'evidence_unavailable', 'This question does not take an evidence label.');
     // "website" marks an answer that started as a draft from the client's website (see website.ts).
     const websiteDraft = input.reusedFromKey === WEBSITE_SOURCE && (WEBSITE_DRAFT_KEYS as readonly string[]).includes(questionKey);
     if (input.reusedFromKey && !websiteDraft && !(q.reuse_from as string[]).includes(input.reusedFromKey)) throw new HttpError(400, 'invalid_reuse', 'That earlier answer is not linked to this question.');
@@ -208,19 +222,19 @@ export async function saveAnswer(user: CurrentUser, projectId: string, questionK
       throw new HttpError(409, 'conflict', 'This answer changed in another window. Reload to see the latest version.');
     }
     const revision = existing ? existing.revision + 1 : 1;
-    const params = [JSON.stringify(value), input.status, input.contextNote ?? null, input.evidenceStatus ?? null, input.reusedFromKey ?? null];
+    const params = [JSON.stringify(value), input.status, input.contextNote ?? null, ev.status, input.reusedFromKey ?? null, ev.sources];
     const saved = existing
       ? (await c.query(
-          `UPDATE answers SET value=$2, status=$3, context_note=$4, evidence_status=$5, reused_from_key=$6, revision=$7, question_version=$8, updated_by=$9, updated_at=now()
+          `UPDATE answers SET value=$2, status=$3, context_note=$4, evidence_status=$5, reused_from_key=$6, evidence_sources=$7, revision=$8, question_version=$9, updated_by=$10, updated_at=now()
            WHERE id=$1 RETURNING id, revision, updated_at`,
           [existing.id, ...params, revision, q.current_version, user.id])).rows[0]
       : (await c.query(
-          `INSERT INTO answers(project_id, question_id, offer_id, persona_id, question_version, value, status, context_note, evidence_status, reused_from_key, revision, updated_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11) RETURNING id, revision, updated_at`,
+          `INSERT INTO answers(project_id, question_id, offer_id, persona_id, question_version, value, status, context_note, evidence_status, reused_from_key, evidence_sources, revision, updated_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,1,$12) RETURNING id, revision, updated_at`,
           [projectId, q.id, offerId, personaId, q.current_version, ...params, user.id])).rows[0];
     await c.query(
-      `INSERT INTO answer_revisions(answer_id, project_id, offer_id, persona_id, revision, value, status, context_note, evidence_status, reused_from_key, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `INSERT INTO answer_revisions(answer_id, project_id, offer_id, persona_id, revision, value, status, context_note, evidence_status, reused_from_key, evidence_sources, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [saved.id, projectId, offerId, personaId, saved.revision, ...params, user.id],
     );
     if (opts.asAdmin) {
@@ -245,6 +259,7 @@ export const offerInput = z.object({
   pricingApproach: z.string().max(2000).nullable().optional(),
   deliveryModel: z.string().max(2000).nullable().optional(),
   priority: z.number().int().min(1).max(20).nullable().optional(),
+  fromWebsite: z.boolean().optional(), // added from the website draft's suggestions
 }).strict();
 
 export async function upsertOffer(user: CurrentUser, projectId: string, offerId: string | null, input: z.infer<typeof offerInput>) {
@@ -260,8 +275,8 @@ export async function upsertOffer(user: CurrentUser, projectId: string, offerId:
   const count = (await pool.query('SELECT count(*)::int AS n FROM offers WHERE project_id=$1 AND deleted_at IS NULL', [projectId])).rows[0].n;
   if (count >= 30) throw new HttpError(400, 'too_many_offers', 'You can list up to 30 offers.');
   const r = await pool.query(
-    `INSERT INTO offers(project_id, name, description, intended_customer, availability, pricing_approach, delivery_model, priority, sort_order)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [projectId, ...vals, count]);
+    `INSERT INTO offers(project_id, name, description, intended_customer, availability, pricing_approach, delivery_model, priority, sort_order, source)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [projectId, ...vals, count, input.fromWebsite ? WEBSITE_SOURCE : null]);
   return r.rows[0];
 }
 
@@ -348,16 +363,18 @@ export const personaInput = z.object({
   problem: z.string().max(4000).nullable().optional(),
   isPriority: z.boolean().optional(),
   evidenceStatus: z.enum(EVIDENCE_STATUSES).nullable().optional(),
+  evidenceSources,
 }).strict();
 // Saving a persona the client was asked to confirm counts as confirming it.
 export async function upsertPersona(user: CurrentUser, projectId: string, id: string | null, input: z.infer<typeof personaInput>) {
   await requireAckUnlessAdmin(user, projectId);
   const group = (await pool.query('SELECT id FROM customer_groups WHERE project_id=$1 AND is_priority AND deleted_at IS NULL', [projectId])).rows[0]?.id ?? null;
-  const vals = [input.roleTitle, input.responsibility ?? null, [...new Set(input.purchaseRoles)], input.goal ?? null, input.problem ?? null, input.isPriority ?? true, input.evidenceStatus ?? null];
+  const ev = evidenceOf(input.evidenceSources, input.evidenceStatus);
+  const vals = [input.roleTitle, input.responsibility ?? null, [...new Set(input.purchaseRoles)], input.goal ?? null, input.problem ?? null, input.isPriority ?? true, ev.status, ev.sources];
   if (id) {
     const r = await pool.query(
-      `UPDATE personas SET role_title=$3, responsibility=$4, purchase_roles=$5, goal=$6, problem=$7, is_priority=$8, evidence_status=$9,
-         customer_group_id=COALESCE(customer_group_id,$10), needs_confirmation=false, updated_at=now()
+      `UPDATE personas SET role_title=$3, responsibility=$4, purchase_roles=$5, goal=$6, problem=$7, is_priority=$8, evidence_status=$9, evidence_sources=$10,
+         customer_group_id=COALESCE(customer_group_id,$11), needs_confirmation=false, updated_at=now()
        WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING id`, [id, projectId, ...vals, group]);
     if (!r.rows[0]) throw notFound();
     return r.rows[0];
@@ -365,8 +382,8 @@ export async function upsertPersona(user: CurrentUser, projectId: string, id: st
   const n = (await pool.query('SELECT count(*)::int AS n FROM personas WHERE project_id=$1 AND deleted_at IS NULL', [projectId])).rows[0].n;
   if (n >= 12) throw new HttpError(400, 'too_many', 'You can list up to 12 personas.');
   return (await pool.query(
-    `INSERT INTO personas(project_id, role_title, responsibility, purchase_roles, goal, problem, is_priority, evidence_status, customer_group_id, sort_order, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, [projectId, ...vals, group, n, user.id])).rows[0];
+    `INSERT INTO personas(project_id, role_title, responsibility, purchase_roles, goal, problem, is_priority, evidence_status, evidence_sources, customer_group_id, sort_order, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, [projectId, ...vals, group, n, user.id])).rows[0];
 }
 export async function deletePersona(user: CurrentUser, projectId: string, id: string) {
   await requireAckUnlessAdmin(user, projectId);
@@ -384,6 +401,7 @@ export const linkInput = z.object({
   benefit: z.string().max(4000).nullable().optional(),
   outOfScope: z.string().max(4000).nullable().optional(),
   evidenceStatus: z.enum(EVIDENCE_STATUSES).nullable().optional(),
+  evidenceSources,
 }).strict();
 export async function upsertLink(user: CurrentUser, projectId: string, id: string | null, input: z.infer<typeof linkInput>) {
   await requireAckUnlessAdmin(user, projectId);
@@ -397,10 +415,11 @@ export async function upsertLink(user: CurrentUser, projectId: string, id: strin
     const p = (await pool.query('SELECT 1 FROM personas WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL', [input.personaId, projectId])).rows[0];
     if (!p) throw notFound();
   }
-  const vals = [input.personaId ?? null, offerId, input.fit, input.capability ?? null, input.howItHelps ?? null, input.benefit ?? null, input.outOfScope ?? null, input.evidenceStatus ?? null];
+  const ev = evidenceOf(input.evidenceSources, input.evidenceStatus);
+  const vals = [input.personaId ?? null, offerId, input.fit, input.capability ?? null, input.howItHelps ?? null, input.benefit ?? null, input.outOfScope ?? null, ev.status, ev.sources];
   if (id) {
     const r = await pool.query(
-      `UPDATE solution_links SET persona_id=$3, offer_id=$4, fit=$5, capability=$6, how_it_helps=$7, benefit=$8, out_of_scope=$9, evidence_status=$10, updated_at=now()
+      `UPDATE solution_links SET persona_id=$3, offer_id=$4, fit=$5, capability=$6, how_it_helps=$7, benefit=$8, out_of_scope=$9, evidence_status=$10, evidence_sources=$11, updated_at=now()
        WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING id`, [id, projectId, ...vals]);
     if (!r.rows[0]) throw notFound();
     return r.rows[0];
@@ -408,8 +427,8 @@ export async function upsertLink(user: CurrentUser, projectId: string, id: strin
   const n = (await pool.query('SELECT count(*)::int AS n FROM solution_links WHERE project_id=$1 AND deleted_at IS NULL', [projectId])).rows[0].n;
   if (n >= 100) throw new HttpError(400, 'too_many', 'That is a lot of connections. Please combine some.');
   return (await pool.query(
-    `INSERT INTO solution_links(project_id, persona_id, offer_id, fit, capability, how_it_helps, benefit, out_of_scope, evidence_status, sort_order, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, [projectId, ...vals, n, user.id])).rows[0];
+    `INSERT INTO solution_links(project_id, persona_id, offer_id, fit, capability, how_it_helps, benefit, out_of_scope, evidence_status, evidence_sources, sort_order, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, [projectId, ...vals, n, user.id])).rows[0];
 }
 export async function deleteLink(user: CurrentUser, projectId: string, id: string) {
   await requireAckUnlessAdmin(user, projectId);
@@ -452,12 +471,12 @@ export async function setModuleProgress(user: CurrentUser, projectId: string, mo
 export async function buildIntakeContent(projectId: string, db: Db) {
   const modules = await loadQuestionnaire(db);
   const focus = await focusOffers(projectId, db);
-  const answers = (await db.query('SELECT question_id, offer_id, persona_id, question_version, value, status, context_note, evidence_status, reused_from_key, revision FROM answers WHERE project_id=$1', [projectId])).rows;
-  const personas = (await db.query(`SELECT id, customer_group_id, role_title, responsibility, purchase_roles, goal, problem, is_priority, evidence_status, needs_confirmation
+  const answers = (await db.query('SELECT question_id, offer_id, persona_id, question_version, value, status, context_note, evidence_status, evidence_sources, reused_from_key, revision FROM answers WHERE project_id=$1', [projectId])).rows;
+  const personas = (await db.query(`SELECT id, customer_group_id, role_title, responsibility, purchase_roles, goal, problem, is_priority, evidence_status, evidence_sources, needs_confirmation
                                     FROM personas WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at`, [projectId])).rows;
   const prio = personas.filter((p) => p.is_priority);
   const customerGroups = (await db.query('SELECT id, name, description, is_priority FROM customer_groups WHERE project_id=$1 AND deleted_at IS NULL ORDER BY sort_order, created_at', [projectId])).rows;
-  const links = (await db.query(`SELECT l.id, l.persona_id, l.offer_id, l.fit, l.capability, l.how_it_helps, l.benefit, l.out_of_scope, l.evidence_status
+  const links = (await db.query(`SELECT l.id, l.persona_id, l.offer_id, l.fit, l.capability, l.how_it_helps, l.benefit, l.out_of_scope, l.evidence_status, l.evidence_sources
                                  FROM solution_links l LEFT JOIN personas p ON p.id=l.persona_id
                                  WHERE l.project_id=$1 AND l.deleted_at IS NULL AND (l.persona_id IS NULL OR p.deleted_at IS NULL) ORDER BY l.sort_order, l.created_at`, [projectId])).rows;
   const connectionReviews = (await db.query('SELECT persona_id, marked_for_discussion, correction FROM connection_reviews WHERE project_id=$1', [projectId])).rows;
@@ -482,7 +501,7 @@ export async function buildIntakeContent(projectId: string, db: Db) {
       questionKey: q.key, questionVersion: a?.question_version ?? q.version, prompt: renderPrompt(q, offer, persona), offerId: offer?.id ?? null, personaId: persona?.id ?? null,
       narrativeField: q.narrative_field, probeOf: q.probe_of, reuseFrom: q.reuse_from ?? [],
       value: a?.value ?? null, status: a?.status ?? 'empty', contextNote: a?.context_note ?? null,
-      evidenceStatus: a?.evidence_status ?? null, reusedFromKey: a?.reused_from_key ?? null, revision: a?.revision ?? 0,
+      evidenceStatus: a?.evidence_status ?? null, evidenceSources: (a?.evidence_sources ?? []) as string[], reusedFromKey: a?.reused_from_key ?? null, revision: a?.revision ?? 0,
     };
   };
   return {
@@ -529,6 +548,7 @@ export async function submitIntake(user: CurrentUser, projectId: string, input: 
     await c.query(`UPDATE approvals SET stale=true WHERE project_id=$1 AND approval_type IN ('admin_source','admin_direction','admin_share','client_strategy','admin_final_release') AND NOT stale`, [projectId]);
     await c.query(`UPDATE projects SET status='submitted' WHERE id=$1 AND status='discovery'`, [projectId]);
     await audit({ projectId, actorId: user.id, action: 'intake.submitted', targetType: 'source_snapshot', targetId: snap.id, detail: { version } }, c);
+    await addCallQuestions(user, projectId, await focusOffers(projectId, c), c);
     return snap;
   });
 }

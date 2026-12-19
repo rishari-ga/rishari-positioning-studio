@@ -295,6 +295,9 @@ fieldset.evidence legend { font-size: 0.85rem; font-weight: 600; margin-bottom: 
 .draft-note { margin: 0 0 0.5rem; }
 .draft-note .tag { margin-left: 0; margin-right: 0.35rem; }
 .ok-card { background: var(--grey); border: 0; margin-top: 1rem; }
+.site-suggestion { background: var(--grey); border: 0; margin: 0.75rem 0 1rem; }
+.site-suggestion .tag { margin-left: 0; margin-right: 0.35rem; }
+.site-suggestion-text { white-space: pre-wrap; user-select: text; border-left: 3px solid var(--line, #ccc); padding-left: 0.75rem; margin: 0 0 0.6rem; }
 @media (max-width: 600px) {
   /* The answer box should be on the first screen: smaller question, shorter chapter intro, no sticky bar over the typing. */
   .focus-main .question-prompt { font-size: 1.45rem; line-height: 1.2; }

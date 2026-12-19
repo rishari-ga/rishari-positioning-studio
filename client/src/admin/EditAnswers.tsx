@@ -88,7 +88,7 @@ function EditField({ d, pid, item }: { d: Discovery; pid: string; item: Item }) 
     try {
       const r = await api<{ revision: number }>(`/api/admin/projects/${pid}/answers/${q.key}${qs ? `?${qs}` : ''}`, {
         method: 'PUT',
-        json: { value: status === 'not_applicable' ? null : value, status, contextNote: existing?.context_note ?? null, evidenceStatus: existing?.evidence_status ?? null, baseRevision: rev },
+        json: { value: status === 'not_applicable' ? null : value, status, contextNote: existing?.context_note ?? null, evidenceStatus: existing?.evidence_status ?? null, evidenceSources: existing?.evidence_sources ?? undefined, baseRevision: rev },
       });
       setRev(r.revision); setState('saved');
     } catch (x) { setState('failed'); setErr((x as Error).message); }

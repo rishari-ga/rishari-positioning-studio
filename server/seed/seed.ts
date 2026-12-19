@@ -52,8 +52,8 @@ export async function seedContent(db: Db = pool): Promise<void> {
         await db.query(INSERT_VERSION, versionValues(ins.rows[0].id, 1, q));
         continue;
       }
-      // Keep seeded order current as questions are interleaved.
-      await db.query('UPDATE questions SET position=$2 WHERE id=$1', [existingQ.id, qi + 1]);
+      // Keep seeded order and chapter current as questions are interleaved or moved between chapters.
+      await db.query('UPDATE questions SET position=$2, module_id=$3 WHERE id=$1', [existingQ.id, qi + 1, moduleId]);
       if (revision > existingQ.seed_revision && existingQ.from_seed) {
         const next = existingQ.current_version + 1;
         await db.query(INSERT_VERSION, versionValues(existingQ.id, next, q));

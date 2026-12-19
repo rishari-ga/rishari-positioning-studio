@@ -102,8 +102,8 @@ describe('AI foundation', () => {
   it('keeps working when AI is off: answers save, follow-ups and summaries step aside, admin tasks explain why', async () => {
     config.ai.enabled = false;
     const c = await as(CLIENT);
-    await put(c, pid, 'pr_affected', { value: 'They cannot plan staff because files arrive late.', status: 'answered' }).expect(200);
-    expect((await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'pr_affected' }).expect(200)).body.followup).toBeNull();
+    await put(c, pid, 'nc_harder', { value: 'They cannot plan staff because files arrive late.', status: 'answered' }).expect(200);
+    expect((await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'nc_harder' }).expect(200)).body.followup).toBeNull();
     expect((await c.get(`/api/projects/${pid}/summaries/customer_company?generate=1`).expect(200)).body.status).toBe('unavailable');
     const admin = await as(ADMIN);
     const r = await admin.post(`/api/admin/projects/${pid}/ai-review`).expect(503);
@@ -113,8 +113,8 @@ describe('AI foundation', () => {
 
   it('includes RISHARI_WRITING_STANDARD and the untrusted-material rules in every prompt, and records the job', async () => {
     const c = await as(CLIENT);
-    await put(c, pid, 'pr_affected', { value: 'Mostly the operations team and the partners at year end.', status: 'answered' }).expect(200);
-    await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'pr_affected' }).expect(200);
+    await put(c, pid, 'nc_harder', { value: 'Mostly the operations team and the partners at year end.', status: 'answered' }).expect(200);
+    await c.post(`/api/projects/${pid}/followups/next`).send({ questionKey: 'nc_harder' }).expect(200);
     expect(calls.length).toBeGreaterThan(0);
     for (const r of calls) {
       expect(r.instructions).toContain(RISHARI_WRITING_STANDARD);
@@ -131,7 +131,7 @@ describe('AI foundation', () => {
   it('retries once on writing problems, then fixes dashes safely without touching quotes', async () => {
     script.summary = (_r, n) => ({ summary: n === 1 ? 'You help firms — a game-changing idea.' : 'You help firms — small ones.', interpretations: [], openQuestions: [] });
     const c = await as(CLIENT);
-    await put(c, pid, 'pr_affected', { value: 'Late files stop them from planning staff for the busy season.', status: 'answered' }).expect(200);
+    await put(c, pid, 'nc_harder', { value: 'Late files stop them from planning staff for the busy season.', status: 'answered' }).expect(200);
     const r = (await c.get(`/api/projects/${pid}/summaries/problems?generate=1`).expect(200)).body;
     expect(counts.summary).toBe(2);
     expect(calls[1].input).toMatch(/Writing issues found/);

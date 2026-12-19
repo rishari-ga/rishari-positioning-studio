@@ -237,6 +237,25 @@ function linkViews(c: Content, personaId: string | null): LinkView[] {
   }));
 }
 
+// The question that fills each link of a connection summary, so "Add it" opens that exact screen.
+// perPersona: the screen is the persona's own copy of the question. Tests check every key is still asked.
+export const CONNECTION_TARGETS = {
+  company: {
+    goal: { chapter: 'customer_company', question: 'cc_goal', perPersona: false },
+    problem: { chapter: 'customer_company', question: 'cc_problem', perPersona: false },
+    solution: { chapter: 'solution', question: 'sl_company', perPersona: false },
+    success: { chapter: 'success', question: 'sc_company', perPersona: false },
+    consequences: { chapter: 'problems', question: 'nc_harder', perPersona: false },
+  },
+  persona: {
+    goal: { chapter: 'customer_personas', question: 'cp_personas', perPersona: false },
+    problem: { chapter: 'customer_personas', question: 'cp_personas', perPersona: false },
+    solution: { chapter: 'solution', question: 'sl_persona', perPersona: true },
+    success: { chapter: 'success', question: 'sp_do', perPersona: true },
+    consequences: { chapter: 'problems', question: 'np_prevent', perPersona: true },
+  },
+} as const;
+
 export function buildConnections(c: Content): Summary[] {
   const group = (c.customerGroups ?? []).find((g) => g.is_priority) ?? null;
   const review = (pid: string | null) => (c.connectionReviews ?? []).find((r) => (r.persona_id ?? null) === pid) ?? null;
@@ -291,8 +310,10 @@ function finish(s: Summary, keyEntries: (Entry | undefined)[], p?: Persona): Sum
     if (l.planned) s.uncertain.push(`${l.offerName ?? 'A connection'} is planned, not available yet.`);
   }
   if (!s.plan.some((x) => x.value)) s.missing.push('Plan');
-  if (!s.success[0].value) s.missing.push('Success');
-  if (!s.consequences[0].value) s.missing.push('Consequences if nothing changes');
+  // Any answer in the group fills the link (the flow on the client's page reads it the same way).
+  const filled = (xs: { value: string | null }[]) => xs.some((x) => x.value && x.value !== 'Not applicable');
+  if (!filled(s.success)) s.missing.push('Success');
+  if (!filled(s.consequences)) s.missing.push('Consequences if nothing changes');
   for (const e of keyEntries) {
     if (e?.status === 'not_sure' || e?.status === 'discuss') s.uncertain.push(`"${e.prompt}" is marked ${statusNote(e)?.toLowerCase()}.`);
     if (e?.evidenceStatus && ['founder_belief', 'planned', 'unknown'].includes(e.evidenceStatus)) s.uncertain.push(`"${e.prompt}" is an expectation, not yet seen.`);

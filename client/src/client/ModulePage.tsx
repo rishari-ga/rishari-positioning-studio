@@ -237,7 +237,7 @@ export function ModulePage() {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [leaving, setLeaving] = useState(false);
   const [blocked, setBlocked] = useState<string | null>(null);
-  const fromReview = returnToReview.active(d.project.id);
+  const returnTo = returnToReview.target(d.project.id);
   useEffect(() => { headingRef.current?.focus(); setBlocked(null); }, [moduleKey, step]);
   if (!m) return <Navigate to={`/p/${d.project.id}`} replace />;
   const steps = stepsFor(d, m);
@@ -337,8 +337,8 @@ export function ModulePage() {
         {blocked && <p className="notice" role="alert">{blocked}</p>}
         <div className="nav-row sticky">
           <button className="secondary" onClick={back} disabled={(mi === 0 && si === 0) || leaving}>Back</button>
-          {fromReview
-            ? <button className="secondary return-review" disabled={leaving} onClick={() => void go(`/p/${d.project.id}/review`)}>Back to check and submit</button>
+          {returnTo
+            ? <button className="secondary return-review" disabled={leaving} onClick={() => void go(`/p/${d.project.id}/${returnTo}`)}>{returnTo === 'connections' ? 'Back to how it connects' : 'Back to check and submit'}</button>
             : <span className="small muted nav-hint">{leaving ? 'Saving...' : 'Your answers save as you type.'}</span>}
           <button onClick={next} disabled={leaving}>{isLast && mi === d.modules.length - 1 && !showsRecap(d, m) ? 'Check how it connects' : 'Continue'}</button>
         </div>
